@@ -5,7 +5,9 @@
 #include "coupler.h"
 #include "MultipleFields.h"
 #include "TransformMatrices.h"
+#include <functional>
 #include <sstream>
+#include <vector>
 
 namespace modules {
 
@@ -29,6 +31,24 @@ namespace modules {
     int  static constexpr idT = 4;  // Density * potential temperature
 
     typedef float FLOC; // Use single precision locally
+
+    using FluxArray = yakl::Array<FLOC ****>;
+    using FluxAdditionCallback = std::function<void(core::Coupler       &,
+                                                     real4d        const &,
+                                                     real4d        const &,
+                                                     FluxArray     const &,
+                                                     FluxArray     const &,
+                                                     FluxArray     const &,
+                                                     int                   ,
+                                                     real                  ,
+                                                     int                   ,
+                                                     int                   )>;
+
+    std::vector<FluxAdditionCallback> flux_addition_callbacks;
+
+    void register_flux_addition_callback(FluxAdditionCallback const &callback) {
+      flux_addition_callbacks.push_back(callback);
+    }
 
 
     // Increase precursor ghost-cell storage when the current sub-cycle exceeds its capacity
@@ -133,8 +153,9 @@ namespace modules {
       auto ny          = coupler.get_ny(); // Number of cells in y-direction (excluding halos)
       auto nz          = coupler.get_nz(); // Number of cells in z-direction (excluding halos)
       auto &dm         = coupler.get_data_manager_readwrite(); // Get data manager for read/write access
-      real4d state  ("state"  ,num_state  ,nz,ny,nx); // State array for the dynamical core
-      real4d tracers("tracers",num_tracers,nz,ny,nx); // Tracer array for the dynamical core
+      real4d state("state",num_state,nz,ny,nx); // State array for the dynamical core
+      real4d tracers;
+      if (num_tracers > 0) tracers = real4d("tracers",num_tracers,nz,ny,nx);
       convert_coupler_to_dynamics( coupler , state , tracers ); // Convert coupler data to dynamical core format
       real dt_dyn = compute_time_step( coupler );        // Compute maximum stable dynamical core time step
       int ncycles = (int) std::ceil( dt_phys / dt_dyn ); // Determine number of sub-cycles needed for stability
@@ -190,11 +211,15 @@ namespace modules {
       auto &dm         = coupler.get_data_manager_readonly(); // Get data manager for read-only access
       auto tracer_positive = dm.get<bool const,1>("tracer_positive"); // Whether each tracer is positive definite
       // RK3 requires temporary arrays to hold intermediate state and tracers arrays
-      real4d state_tmp   ("state_tmp"   ,num_state  ,nz,ny,nx);
-      real4d tracers_tmp ("tracers_tmp" ,num_tracers,nz,ny,nx);
+      real4d state_tmp("state_tmp",num_state,nz,ny,nx);
+      real4d tracers_tmp;
       // To hold tendencies (time derivatives of state and tracers)
-      real4d state_tend  ("state_tend"  ,num_state  ,nz,ny,nx);
-      real4d tracers_tend("tracers_tend",num_tracers,nz,ny,nx);
+      real4d state_tend("state_tend",num_state,nz,ny,nx);
+      real4d tracers_tend;
+      if (num_tracers > 0) {
+        tracers_tmp  = real4d("tracers_tmp" ,num_tracers,nz,ny,nx);
+        tracers_tend = real4d("tracers_tend",num_tracers,nz,ny,nx);
+      }
 
       // Set immersed boundaries in state and tracers to hydrostasis at rest
       enforce_immersed_boundaries( coupler , state , tracers );
@@ -281,11 +306,15 @@ namespace modules {
       auto &dm         = coupler.get_data_manager_readonly(); // Get data manager for read-only access
       auto tracer_positive = dm.get<bool const,1>("tracer_positive"); // Whether each tracer is positive definite
       // SSPRK3 requires temporary arrays to hold intermediate state and tracers arrays
-      real4d state_tmp   ("state_tmp"   ,num_state  ,nz,ny,nx);
-      real4d tracers_tmp ("tracers_tmp" ,num_tracers,nz,ny,nx);
+      real4d state_tmp("state_tmp",num_state,nz,ny,nx);
+      real4d tracers_tmp;
       // To hold tendencies (time derivatives of state and tracers)
-      real4d state_tend  ("state_tend"  ,num_state  ,nz,ny,nx);
-      real4d tracers_tend("tracers_tend",num_tracers,nz,ny,nx);
+      real4d state_tend("state_tend",num_state,nz,ny,nx);
+      real4d tracers_tend;
+      if (num_tracers > 0) {
+        tracers_tmp  = real4d("tracers_tmp" ,num_tracers,nz,ny,nx);
+        tracers_tend = real4d("tracers_tend",num_tracers,nz,ny,nx);
+      }
 
       // Set immersed boundaries in state and tracers to hydrostasis at rest
       enforce_immersed_boundaries( coupler , state , tracers );
@@ -387,11 +416,15 @@ namespace modules {
       auto &dm         = coupler.get_data_manager_readonly();  // Get data manager for read-only access
       auto tracer_positive = dm.get<bool const,1>("tracer_positive"); // Whether each tracer is positive definite
       // SSPRK3 requires temporary arrays to hold intermediate state and tracers arrays
-      real4d state_tmp   ("state_tmp"   ,num_state  ,nz,ny,nx);
-      real4d tracers_tmp ("tracers_tmp" ,num_tracers,nz,ny,nx);
+      real4d state_tmp("state_tmp",num_state,nz,ny,nx);
+      real4d tracers_tmp;
       // To hold tendencies (time derivatives of state and tracers)
-      real4d state_tend  ("state_tend"  ,num_state  ,nz,ny,nx);
-      real4d tracers_tend("tracers_tend",num_tracers,nz,ny,nx);
+      real4d state_tend("state_tend",num_state,nz,ny,nx);
+      real4d tracers_tend;
+      if (num_tracers > 0) {
+        tracers_tmp  = real4d("tracers_tmp" ,num_tracers,nz,ny,nx);
+        tracers_tend = real4d("tracers_tend",num_tracers,nz,ny,nx);
+      }
 
       // Set immersed boundaries in state and tracers to hydrostasis at rest
       enforce_immersed_boundaries( coupler , state , tracers );
@@ -668,9 +701,6 @@ namespace modules {
       halo_boundary_conditions( coupler , fields_loc , istage , icycle );
 
       // Storage for cell-edge fluxes in each direction
-      yakl::Array<FLOC ****> val_x ("val_x" ,nfields,nz,ny,nx+1);
-      yakl::Array<FLOC ****> val_y ("val_y" ,nfields,nz,ny+1,nx);
-      yakl::Array<FLOC ****> val_z ("val_z" ,nfields,nz+1,ny,nx);
       yakl::Array<FLOC ****> flux_x("flux_x",nfields,nz,ny,nx+1);
       yakl::Array<FLOC ****> flux_y("flux_y",nfields,nz,ny+1,nx);
       yakl::Array<FLOC ****> flux_z("flux_z",nfields,nz+1,ny,nx);
@@ -689,132 +719,136 @@ namespace modules {
       FLOC immbeta_pow = 1;
 
       // Interpolate needed quantities at cell edges in the x, y, and z directions
-      yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(nfields,nz,ny,nx+1) ,
-                                                        KOKKOS_LAMBDA (int l, int k, int j, int i) {
-        SArray<FLOC,ord> s;        // Stencil values
-        for (int ii = 0; ii < ord; ii++) { s(ii) = fields_loc(l,hs+k,hs+j,i+ii); }
-        SArray<bool,ord> imm;        // Stencil values for immersed boundary
-        for (int ii = 0; ii < ord; ii++) { imm(ii) = immersed_prop(hs+k,hs+j,i+ii) > imm_th; }
-        if (l != idU) modify_stencil_immersed_der0( s , imm);
-        val_x(l,k,j,i) = TransformMatrices::edge_val(s);
-        if (l != idP) {
-          SArray<FLOC,ord> s_hv;
-          for (int ii = 0; ii < ord; ii++) { s_hv(ii) = s(ii); }
-          if (l != idU) modify_stencil_immersed_der0( s_hv , imm );
-          FLOC hvcoefloc = hvcoef;
-          FLOC imm_dist = static_cast<FLOC>( std::min( immersed_dist(k,j,std::min(nx-1,i)), immersed_dist(k,j,std::max(0,i-1)) ) );
-          if (imm_dist <= 12) {
-            FLOC mult = 2.*imm_dist*imm_dist*imm_dist/1331. - 39.*imm_dist*imm_dist/1331. + 72.*imm_dist/1331. + 1296./1331.;
-            hvcoefloc *= 1 + immbeta_amp*std::pow( std::max(FLOC(0),mult) , immbeta_pow );
-          }
-          flux_x(l,k,j,i) = hvcoefloc*dx*TransformMatrices::edge_hvder(s_hv);
-          if (l != idR) flux_x(l,k,j,i) *= hy_dens_cells(hs+k);
-        }
-      });
-      yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(nfields,nz,ny+1,nx) ,
-                                                        KOKKOS_LAMBDA (int l, int k, int j, int i) {
-        SArray<FLOC,ord> s;        // Stencil values
-        for (int jj = 0; jj < ord; jj++) { s(jj) = fields_loc(l,hs+k,j+jj,hs+i); }
-        SArray<bool,ord> imm;        // Stencil values for immersed boundary
-        for (int jj = 0; jj < ord; jj++) { imm(jj) = immersed_prop(hs+k,j+jj,hs+i) > imm_th; }
-        if (l != idV) modify_stencil_immersed_der0( s , imm);
-        val_y(l,k,j,i) = TransformMatrices::edge_val(s);
-        if (l != idP) {
-          SArray<FLOC,ord> s_hv;
-          for (int jj = 0; jj < ord; jj++) { s_hv(jj) = s(jj); }
-          if (l != idV) modify_stencil_immersed_der0( s_hv , imm );
-          FLOC hvcoefloc = hvcoef;
-          FLOC imm_dist = static_cast<FLOC>( std::min( immersed_dist(k,std::min(ny-1,j),i), immersed_dist(k,std::max(0,j-1),i) ) );
-          if (imm_dist <= 12) {
-            FLOC mult = 2.*imm_dist*imm_dist*imm_dist/1331. - 39.*imm_dist*imm_dist/1331. + 72.*imm_dist/1331. + 1296./1331.;
-            hvcoefloc *= 1 + immbeta_amp*std::pow( std::max(FLOC(0),mult) , immbeta_pow );
-          }
-          flux_y(l,k,j,i) = hvcoefloc*dy*TransformMatrices::edge_hvder(s_hv);
-          if (l != idR) flux_y(l,k,j,i) *= hy_dens_cells(hs+k);
-          if (py==0         && j==0  && wall_y1) flux_y(l,k,j,i) = 0;
-          if (py==nproc_y-1 && j==ny && wall_y2) flux_y(l,k,j,i) = 0;
-        }
-      });
-      yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(nfields,nz+1,ny,nx) ,
-                                                        KOKKOS_LAMBDA (int l, int k, int j, int i) {
-        SArray<FLOC,ord> s;         // Stencil values
-        for (int kk = 0; kk < ord; kk++) { s(kk) = fields_loc(l,k+kk,hs+j,hs+i); }
-        SArray<bool,ord> imm;        // Stencil values for immersed boundary
-        for (int kk = 0; kk < ord; kk++) { imm(kk) = immersed_prop(k+kk,hs+j,hs+i) > imm_th; }
-        if (l != idW) modify_stencil_immersed_der0( s , imm);
-        if (l != idP) {
-          // Hyperviscosity uses physical-space values; metric scaling below applies only to edge interpolation
-          SArray<FLOC,ord> s_hv;
-          for (int kk = 0; kk < ord; kk++) { s_hv(kk) = s(kk); }
-          if (l != idW) modify_stencil_immersed_der0( s_hv , imm );
-          FLOC hvcoefloc = hvcoef;
-          FLOC imm_dist = static_cast<FLOC>( std::min( immersed_dist(std::min(nz-1,k),j,i), immersed_dist(std::max(0,k-1),j,i) ) );
-          if (imm_dist <= 12) {
-            FLOC mult = 2.*imm_dist*imm_dist*imm_dist/1331. - 39.*imm_dist*imm_dist/1331. + 72.*imm_dist/1331. + 1296./1331.;
-            hvcoefloc *= 1 + immbeta_amp*std::pow( std::max(FLOC(0),mult) , immbeta_pow );
-          }
-          real dzloc = 0.5*(dz(std::max(0,k-1)) + dz(std::min(nz-1,k)));
-          flux_z(l,k,j,i) = hvcoefloc*dzloc*TransformMatrices::edge_hvder(s_hv);
-          if (l != idR) flux_z(l,k,j,i) *= hy_dens_edges(k);
-          if (k==0  && wall_z1) flux_z(l,k,j,i) = 0;
-          if (k==nz && wall_z2) flux_z(l,k,j,i) = 0;
-        }
-        for (int kk = 0; kk < ord; kk++) { s(kk) *= dz(std::max(0,std::min(nz-1,k-hs+kk))); }
-        val_z(l,k,j,i) = TransformMatrices::edge_val(s) / metjac_edges(k);
-      });
-      // Construct fluxes from interpolated values
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx+1) ,
                                                         KOKKOS_LAMBDA (int k, int j, int i) {
-        FLOC r  = val_x(idR,k,j,i) + hy_dens_cells(hs+k);
-        FLOC u  = val_x(idU,k,j,i);
-        FLOC v  = val_x(idV,k,j,i);
-        FLOC w  = val_x(idW,k,j,i);
-        FLOC th = val_x(idT,k,j,i) + hy_theta_cells(hs+k);
-        FLOC p  = val_x(idP,k,j,i);
-        if (immersed_prop(hs+k,hs+j,hs+i-1) > imm_th || immersed_prop(hs+k,hs+j,hs+i) > imm_th) u = 0;
-        flux_x(idR,k,j,i) += r*u;
-        flux_x(idU,k,j,i) += r*u*u+p;
-        flux_x(idV,k,j,i) += r*u*v;
-        flux_x(idW,k,j,i) += r*u*w;
-        flux_x(idT,k,j,i) += r*u*th;
-        for (int l=0; l < num_tracers; l++) { flux_x(num_state+1+l,k,j,i) += r*u*val_x(num_state+1+l,k,j,i); }
+        SArray<bool,ord> imm;        // Stencil values for immersed boundary
+        for (int ii = 0; ii < ord; ii++) { imm(ii) = immersed_prop(hs+k,hs+j,i+ii) > imm_th; }
+        FLOC ru;
+        for (int l=0; l < nfields; l++) {
+          SArray<FLOC,ord> s;          // Stencil values
+          for (int ii = 0; ii < ord; ii++) { s(ii) = fields_loc(l,hs+k,hs+j,i+ii); }
+          if (l != idU) modify_stencil_immersed_der0( s , imm);
+          FLOC val = TransformMatrices::edge_val(s);
+          if (l != idP) {
+            FLOC hvcoefloc = hvcoef;
+            FLOC imm_dist = static_cast<FLOC>( std::min( immersed_dist(k,j,std::min(nx-1,i)), immersed_dist(k,j,std::max(0,i-1)) ) );
+            if (imm_dist <= 12) {
+              FLOC mult = 2.*imm_dist*imm_dist*imm_dist/1331. - 39.*imm_dist*imm_dist/1331. + 72.*imm_dist/1331. + 1296./1331.;
+              hvcoefloc *= 1 + immbeta_amp*std::pow( std::max(FLOC(0),mult) , immbeta_pow );
+            }
+            flux_x(l,k,j,i) = hvcoefloc*dx*TransformMatrices::edge_hvder(s);
+            if (l != idR) flux_x(l,k,j,i) *= hy_dens_cells(hs+k);
+          }
+          if        (l==idR) {
+            ru  = val + hy_dens_cells(hs+k);
+          } else if (l==idU) {
+            if (immersed_prop(hs+k,hs+j,hs+i-1) > imm_th || immersed_prop(hs+k,hs+j,hs+i) > imm_th) val = 0;
+            ru *= val;
+            flux_x(idR,k,j,i) += ru;
+            flux_x(idU,k,j,i) += ru*val;
+          } else if (l==idP) {
+            flux_x(idU,k,j,i) += val;
+          } else if (l==idT) {
+            flux_x(idT,k,j,i) += ru*(val+hy_theta_cells(hs+k));
+          } else {
+            flux_x(l,k,j,i) += ru*val;
+          }
+        }
       });
+
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny+1,nx) ,
                                                         KOKKOS_LAMBDA (int k, int j, int i) {
-        FLOC r  = val_y(idR,k,j,i) + hy_dens_cells(hs+k);
-        FLOC u  = val_y(idU,k,j,i);
-        FLOC v  = val_y(idV,k,j,i);
-        FLOC w  = val_y(idW,k,j,i);
-        FLOC th = val_y(idT,k,j,i) + hy_theta_cells(hs+k);
-        FLOC p  = val_y(idP,k,j,i);
-        if (immersed_prop(hs+k,hs+j-1,hs+i) > imm_th || immersed_prop(hs+k,hs+j,hs+i) > imm_th) v = 0;
-        if (j==0  && wall_y1) v = 0;
-        if (j==ny && wall_y2) v = 0;
-        flux_y(idR,k,j,i) += r*v;
-        flux_y(idU,k,j,i) += r*v*u;
-        flux_y(idV,k,j,i) += r*v*v+p;
-        flux_y(idW,k,j,i) += r*v*w;
-        flux_y(idT,k,j,i) += r*v*th;
-        for (int l=0; l < num_tracers; l++) { flux_y(num_state+1+l,k,j,i) += r*v*val_y(num_state+1+l,k,j,i); }
+        SArray<bool,ord> imm;        // Stencil values for immersed boundary
+        for (int jj = 0; jj < ord; jj++) { imm(jj) = immersed_prop(hs+k,j+jj,hs+i) > imm_th; }
+        FLOC rv;
+        int constexpr state_order[num_state] = {idR,idV,idU,idW,idT};
+        for (int l_in=0; l_in < nfields; l_in++) {
+          int l = l_in < num_state ? state_order[l_in] : l_in;
+          SArray<FLOC,ord> s;        // Stencil values
+          for (int jj = 0; jj < ord; jj++) { s(jj) = fields_loc(l,hs+k,j+jj,hs+i); }
+          if (l != idV) modify_stencil_immersed_der0( s , imm);
+          FLOC val = TransformMatrices::edge_val(s);
+          if (l != idP) {
+            FLOC hvcoefloc = hvcoef;
+            FLOC imm_dist = static_cast<FLOC>( std::min( immersed_dist(k,std::min(ny-1,j),i), immersed_dist(k,std::max(0,j-1),i) ) );
+            if (imm_dist <= 12) {
+              FLOC mult = 2.*imm_dist*imm_dist*imm_dist/1331. - 39.*imm_dist*imm_dist/1331. + 72.*imm_dist/1331. + 1296./1331.;
+              hvcoefloc *= 1 + immbeta_amp*std::pow( std::max(FLOC(0),mult) , immbeta_pow );
+            }
+            flux_y(l,k,j,i) = hvcoefloc*dy*TransformMatrices::edge_hvder(s);
+            if (l != idR) flux_y(l,k,j,i) *= hy_dens_cells(hs+k);
+            if (py==0         && j==0  && wall_y1) flux_y(l,k,j,i) = 0;
+            if (py==nproc_y-1 && j==ny && wall_y2) flux_y(l,k,j,i) = 0;
+          }
+          if        (l==idR) {
+            rv  = val + hy_dens_cells(hs+k);
+          } else if (l==idV) {
+            if (immersed_prop(hs+k,hs+j-1,hs+i) > imm_th || immersed_prop(hs+k,hs+j,hs+i) > imm_th) val = 0;
+            if (py==0         && j==0  && wall_y1) val = 0;
+            if (py==nproc_y-1 && j==ny && wall_y2) val = 0;
+            rv *= val;
+            flux_y(idR,k,j,i) += rv;
+            flux_y(idV,k,j,i) += rv*val;
+          } else if (l==idP) {
+            flux_y(idV,k,j,i) += val;
+          } else if (l==idT) {
+            flux_y(idT,k,j,i) += rv*(val+hy_theta_cells(hs+k));
+          } else {
+            flux_y(l,k,j,i) += rv*val;
+          }
+        }
       });
+
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz+1,ny,nx) ,
                                                         KOKKOS_LAMBDA (int k, int j, int i) {
-        FLOC r  = val_z(idR,k,j,i) + hy_dens_edges(k);
-        FLOC u  = val_z(idU,k,j,i);
-        FLOC v  = val_z(idV,k,j,i);
-        FLOC w  = val_z(idW,k,j,i);
-        FLOC th = val_z(idT,k,j,i) + hy_theta_edges(k);
-        FLOC p  = val_z(idP,k,j,i);
-        if (immersed_prop(hs+k-1,hs+j,hs+i) > imm_th || immersed_prop(hs+k,hs+j,hs+i) > imm_th) w = 0;
-        if (k==0  && wall_z1) w = 0;
-        if (k==nz && wall_z2) w = 0;
-        flux_z(idR,k,j,i) += r*w;
-        flux_z(idU,k,j,i) += r*w*u;
-        flux_z(idV,k,j,i) += r*w*v;
-        flux_z(idW,k,j,i) += r*w*w+p;
-        flux_z(idT,k,j,i) += r*w*th;
-        for (int l=0; l < num_tracers; l++) { flux_z(num_state+1+l,k,j,i) += r*w*val_z(num_state+1+l,k,j,i); }
+        SArray<bool,ord> imm;        // Stencil values for immersed boundary
+        for (int kk = 0; kk < ord; kk++) { imm(kk) = immersed_prop(k+kk,hs+j,hs+i) > imm_th; }
+        FLOC rw;
+        int constexpr state_order[num_state] = {idR,idW,idU,idV,idT};
+        for (int l_in=0; l_in < nfields; l_in++) {
+          int l = l_in < num_state ? state_order[l_in] : l_in;
+          SArray<FLOC,ord> s;         // Stencil values
+          for (int kk = 0; kk < ord; kk++) { s(kk) = fields_loc(l,k+kk,hs+j,hs+i); }
+          if (l != idW) modify_stencil_immersed_der0( s , imm);
+          if (l != idP) {
+            // Hyperviscosity uses physical-space values; metric scaling below applies only to edge interpolation
+            FLOC hvcoefloc = hvcoef;
+            FLOC imm_dist = static_cast<FLOC>( std::min( immersed_dist(std::min(nz-1,k),j,i), immersed_dist(std::max(0,k-1),j,i) ) );
+            if (imm_dist <= 12) {
+              FLOC mult = 2.*imm_dist*imm_dist*imm_dist/1331. - 39.*imm_dist*imm_dist/1331. + 72.*imm_dist/1331. + 1296./1331.;
+              hvcoefloc *= 1 + immbeta_amp*std::pow( std::max(FLOC(0),mult) , immbeta_pow );
+            }
+            FLOC dzloc = 0.5*(dz(std::max(0,k-1)) + dz(std::min(nz-1,k)));
+            flux_z(l,k,j,i) = hvcoefloc*dzloc*TransformMatrices::edge_hvder(s);
+            if (l != idR) flux_z(l,k,j,i) *= hy_dens_edges(k);
+            if (k==0  && wall_z1) flux_z(l,k,j,i) = 0;
+            if (k==nz && wall_z2) flux_z(l,k,j,i) = 0;
+          }
+          for (int kk = 0; kk < ord; kk++) { s(kk) *= dz(std::max(0,std::min(nz-1,k-hs+kk))); }
+          FLOC val = TransformMatrices::edge_val(s) / metjac_edges(k);
+          if        (l==idR) {
+            rw  = val + hy_dens_edges(k);
+          } else if (l==idW) {
+            if (immersed_prop(hs+k-1,hs+j,hs+i) > imm_th || immersed_prop(hs+k,hs+j,hs+i) > imm_th) val = 0;
+            if (k==0  && wall_z1) val = 0;
+            if (k==nz && wall_z2) val = 0;
+            rw *= val;
+            flux_z(idR,k,j,i) += rw;
+            flux_z(idW,k,j,i) += rw*val;
+          } else if (l==idP) {
+            flux_z(idW,k,j,i) += val;
+          } else if (l==idT) {
+            flux_z(idT,k,j,i) += rw*(val+hy_theta_edges(k));
+          } else {
+            flux_z(l,k,j,i) += rw*val;
+          }
+        }
       });
+
+      // Add user-specified fluxes after the dycore flux construction and before computing flux divergences.
+      for (auto const &callback : flux_addition_callbacks) {
+        callback(coupler,state,tracers,flux_x,flux_y,flux_z,num_state+1,dt,istage,icycle);
+      }
 
       //////////////////////////////////////////////////////////////////////////////////////////////
       // COMPUTE TENDENCIES FROM FLUX DIVERGENCES AND SOURCE TERMS
@@ -1127,8 +1161,9 @@ namespace modules {
       auto hy_pressure_cells = coupler.get_data_manager_readonly().get<real const,1>("hy_pressure_cells");
       auto hy_dens_cells     = coupler.get_data_manager_readonly().get<real const,1>("hy_dens_cells");
       auto hy_theta_cells    = coupler.get_data_manager_readonly().get<real const,1>("hy_theta_cells");
-      real4d state  ("state"  ,num_state  ,nz,ny,nx); // State variables
-      real4d tracers("tracers",num_tracers,nz,ny,nx); // Tracer variables
+      real4d state("state",num_state,nz,ny,nx); // State variables
+      real4d tracers;
+      if (num_tracers > 0) tracers = real4d("tracers",num_tracers,nz,ny,nx);
       convert_coupler_to_dynamics( coupler , state , tracers ); // Convert coupler data to dynamics format
       real4d fields_loc("fields_loc",num_state+num_tracers+1,nz+2*hs,ny+2*hs,nx+2*hs); // Local fields with halos
       bool rsst = coupler.get_option<bool>("dycore_rsst",false) || (coupler.get_option<real>("dycore_cs",350) != 350);
@@ -1257,9 +1292,11 @@ namespace modules {
 
       auto immersed_prop       = dm.get<real const,3>("immersed_proportion");
       auto immersed_prop_halos = dm.get<real,3>("dycore_immersed_proportion_halos");
+      int constexpr imm_hs = 1;
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) ,
                                               KOKKOS_LAMBDA (int k, int j, int i) {
-        immersed_prop_halos(hs+k,hs+j,hs+i) = immersed_prop(k,j,i) > immersed_thresh ? 1 : 0;
+        immersed_prop_halos(hs+k,hs+j,hs+i) =
+        immersed_prop(imm_hs+k,imm_hs+j,imm_hs+i) > immersed_thresh ? 1 : 0;
       });
 
       // Exchanging x before y propagates the physical-domain values into the horizontal corner halos.
@@ -1375,6 +1412,10 @@ namespace modules {
         if (py == nproc_y-1) { // If we're at the north edge process of the domain
           dm.register_and_allocate<FLOC>("dycore_ghost_y2",{max_cycles,nstage,num_state+num_tracers+1,nz,hs,nx});
         }
+        if (dm.entry_exists("dycore_ghost_x1")) dm.get<FLOC,6>("dycore_ghost_x1") = 0;
+        if (dm.entry_exists("dycore_ghost_x2")) dm.get<FLOC,6>("dycore_ghost_x2") = 0;
+        if (dm.entry_exists("dycore_ghost_y1")) dm.get<FLOC,6>("dycore_ghost_y1") = 0;
+        if (dm.entry_exists("dycore_ghost_y2")) dm.get<FLOC,6>("dycore_ghost_y2") = 0;
       }
 
       // Compute the metric jacobian (dz/dzeta) where zeta is the k interface index
@@ -1408,10 +1449,12 @@ namespace modules {
 
       // Accumulate arrays that determine whethe each tracer adds mass and whether each tracer is positive definite
       // Do this on the host at first since it involves std::string operations
-      bool1d tracer_adds_mass("tracer_adds_mass",num_tracers);
-      bool1d tracer_positive ("tracer_positive" ,num_tracers);
+      bool1d tracer_adds_mass("tracer_adds_mass",std::max(1,num_tracers));
+      bool1d tracer_positive ("tracer_positive" ,std::max(1,num_tracers));
       auto tracer_adds_mass_host = tracer_adds_mass.createHostCopy();
       auto tracer_positive_host  = tracer_positive .createHostCopy();
+      tracer_adds_mass_host = false;
+      tracer_positive_host  = false;
       for (int tr=0; tr < num_tracers; tr++) {
         std::string tracer_desc;
         bool        tracer_found, positive, adds_mass, diffuse;
@@ -1422,17 +1465,22 @@ namespace modules {
       // Copy to device, register in coupler data manager, and store in data manager memory
       tracer_positive_host .deep_copy_to(tracer_positive );
       tracer_adds_mass_host.deep_copy_to(tracer_adds_mass);
-      dm.register_and_allocate<bool>("tracer_adds_mass",{num_tracers});
+      dm.register_and_allocate<bool>("tracer_adds_mass",{std::max(1,num_tracers)});
       auto dm_tracer_adds_mass = dm.get<bool,1>("tracer_adds_mass");
       tracer_adds_mass.deep_copy_to(dm_tracer_adds_mass);
-      dm.register_and_allocate<bool>("tracer_positive",{num_tracers});
+      dm.register_and_allocate<bool>("tracer_positive",{std::max(1,num_tracers)});
       auto dm_tracer_positive = dm.get<bool,1>("tracer_positive");
       tracer_positive.deep_copy_to(dm_tracer_positive);
 
       // Allocate state and tracer arrays, and convert coupler data to dynamics format for
       //  computing the initial hydrostatic profiles of density, potential temperature, and pressure
-      real4d state  ("state"  ,num_state  ,nz,ny,nx);  state   = 0;
-      real4d tracers("tracers",num_tracers,nz,ny,nx);  tracers = 0;
+      real4d state("state",num_state,nz,ny,nx);
+      real4d tracers;
+      state = 0;
+      if (num_tracers > 0) {
+        tracers = real4d("tracers",num_tracers,nz,ny,nx);
+        tracers = 0;
+      }
       convert_coupler_to_dynamics( coupler , state , tracers );
       // Compute the average column of density, potential temperature, and pressure for use
       //  in initializing the hydrostatic profiles including halo cells
@@ -1571,14 +1619,11 @@ namespace modules {
       create_immersed_proportion_halos( coupler );
       compute_hydrostasis_edges       ( coupler );
 
-      // Register immersed_proportion as an output and restart variable
-      coupler.register_output_variable<real>( "immersed_proportion" , core::Coupler::DIMS_3D      );
-
       // Create an output module to be called during coupler.write_output() to write hydrostatic profiles
       //   and write perturbations of potential temperature, pressure, and density to file
       // coupler : reference to the coupler object
-      // nc      : reference to the SimplePNetCDF object for writing output (open and not in define mode)
-      coupler.register_write_output_module( [=] (core::Coupler &coupler, yakl::SimplePNetCDF &nc) {
+      // nc      : reference to the FileIO object for writing output (open and not in define mode)
+      coupler.register_write_output_module( [=] (core::Coupler &coupler, core::FileIO &nc) {
         auto i_beg = coupler.get_i_beg(); // Get local starting indices in x and y directions
         auto j_beg = coupler.get_j_beg(); // Get local starting indices in x and y directions
         auto nz    = coupler.get_nz();    // Get local number of cells in z-direction (not including halos)
@@ -1586,19 +1631,37 @@ namespace modules {
         auto nx    = coupler.get_nx();    // Get local number of cells in x-direction (not including halos)
         nc.redef();  // re-enter define mode to add new dimensions and variables
         nc.create_dim( "z_halo" , coupler.get_nz()+2*hs );         // Vertical dimension with halos
+        nc.create_var<real>( "z_halo"             , {"z_halo"});    // Define haloed vertical coordinate
         nc.create_var<real>( "hy_dens_cells"     , {"z_halo"});    // Define hydrostatic density variable
         nc.create_var<real>( "hy_theta_cells"    , {"z_halo"});    // Define hydrostatic potential temperature variable
         nc.create_var<real>( "hy_pressure_cells" , {"z_halo"});    // Define hydrostatic pressure variable
+        nc.writeVariableAttribute(std::string("m")       ,"z_halo"            ,"units");
+        nc.writeVariableAttribute(std::string("z_halo")  ,"hy_dens_cells"     ,"coordinates");
+        nc.writeVariableAttribute(std::string("kg/m^3")  ,"hy_dens_cells"     ,"units");
+        nc.writeVariableAttribute(std::string("z_halo")  ,"hy_theta_cells"    ,"coordinates");
+        nc.writeVariableAttribute(std::string("K")       ,"hy_theta_cells"    ,"units");
+        nc.writeVariableAttribute(std::string("z_halo")  ,"hy_pressure_cells" ,"coordinates");
+        nc.writeVariableAttribute(std::string("Pa")      ,"hy_pressure_cells" ,"units");
+        nc.writeGlobalAttribute(hs,"dycore_hs");
         // nc.create_var<real>( "theta_pert"        , {"z","y","x"}); // Define potential temperature perturbation variable
         // nc.create_var<real>( "pressure_pert"     , {"z","y","x"}); // Define pressure perturbation variable
         // nc.create_var<real>( "density_pert"      , {"z","y","x"}); // Define density perturbation variable
         nc.enddef(); // Exit define mode to write data
+        auto const zmid = coupler.get_zmid();
+        auto const dz   = coupler.get_dz();
+        real1d z_halo("z_halo_output",nz+2*hs);
+        yakl::parallel_for(YAKL_AUTO_LABEL(),nz+2*hs,KOKKOS_LAMBDA (int k) {
+          if      (k < hs   ) z_halo(k) = zmid(0    )-(hs-k)*dz(0   );
+          else if (k >= hs+nz) z_halo(k) = zmid(nz-1)+(k-hs-nz+1)*dz(nz-1);
+          else                  z_halo(k) = zmid(k-hs);
+        });
         nc.begin_indep_data(); // Enter independent data mode to write 1-D arrays from main task only
         auto &dm = coupler.get_data_manager_readonly(); // Get data manager as read-only
         // Write hydrostatic profiles from main task only
-        if (coupler.is_mainproc()) nc.write( dm.get<real const,1>("hy_dens_cells"    ) , "hy_dens_cells"     );
-        if (coupler.is_mainproc()) nc.write( dm.get<real const,1>("hy_theta_cells"   ) , "hy_theta_cells"    );
-        if (coupler.is_mainproc()) nc.write( dm.get<real const,1>("hy_pressure_cells") , "hy_pressure_cells" );
+        if (coupler.is_mainproc()) nc.write( z_halo                                      , "z_halo"           );
+        if (coupler.is_mainproc()) nc.write_data_manager<real,1>(dm,"hy_dens_cells"    ,"hy_dens_cells"    );
+        if (coupler.is_mainproc()) nc.write_data_manager<real,1>(dm,"hy_theta_cells"   ,"hy_theta_cells"   );
+        if (coupler.is_mainproc()) nc.write_data_manager<real,1>(dm,"hy_pressure_cells","hy_pressure_cells");
         nc.end_indep_data(); // Exit independent data mode to write 3-D perturbation arrays
         // // Allocate state and tracer arrays, and convert coupler data to dynamics format to compute perturbations
         // real4d state  ("state"  ,num_state  ,nz,ny,nx);
@@ -1629,8 +1692,8 @@ namespace modules {
 
       // Register a restart module to read in hydrostatic profiles from file
       // coupler : reference to the coupler object
-      // nc      : reference to the SimplePNetCDF object for reading restart data (opened)
-      coupler.register_overwrite_with_restart_module( [=, this] (core::Coupler &coupler, yakl::SimplePNetCDF &nc) {
+      // nc      : reference to the FileIO object for reading restart data (opened)
+      coupler.register_overwrite_with_restart_module( [=, this] (core::Coupler &coupler, core::FileIO &nc) {
         auto &dm = coupler.get_data_manager_readwrite();
         nc.read_all(dm.get<real,1>("hy_dens_cells"    ),"hy_dens_cells"    ,{0});
         nc.read_all(dm.get<real,1>("hy_theta_cells"   ),"hy_theta_cells"   ,{0});

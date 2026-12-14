@@ -6,7 +6,9 @@
 #include "MultipleFields.h"
 #include "TransformMatrices.h"
 #include "WenoLimiter.h"
+#include <functional>
 #include <sstream>
+#include <vector>
 
 namespace modules {
 
@@ -37,6 +39,24 @@ namespace modules {
     int  static constexpr idT = 4;  // Density * potential temperature
 
     typedef float FLOC; // Use single precision locally
+
+    using FluxArray = yakl::Array<FLOC ****>;
+    using FluxAdditionCallback = std::function<void(core::Coupler       &,
+                                                     real4d        const &,
+                                                     real4d        const &,
+                                                     FluxArray     const &,
+                                                     FluxArray     const &,
+                                                     FluxArray     const &,
+                                                     int                   ,
+                                                     real                  ,
+                                                     int                   ,
+                                                     int                   )>;
+
+    std::vector<FluxAdditionCallback> flux_addition_callbacks;
+
+    void register_flux_addition_callback(FluxAdditionCallback const &callback) {
+      flux_addition_callbacks.push_back(callback);
+    }
 
 
     // Increase precursor ghost-cell storage when the current sub-cycle exceeds its capacity
@@ -176,8 +196,9 @@ namespace modules {
       auto ny          = coupler.get_ny(); // Number of cells in y-direction (excluding halos)
       auto nz          = coupler.get_nz(); // Number of cells in z-direction (excluding halos)
       auto &dm         = coupler.get_data_manager_readwrite(); // Get data manager for read/write access
-      real4d state  ("state"  ,num_state  ,nz,ny,nx); // State array for the dynamical core
-      real4d tracers("tracers",num_tracers,nz,ny,nx); // Tracer array for the dynamical core
+      real4d state("state",num_state,nz,ny,nx); // State array for the dynamical core
+      real4d tracers;
+      if (num_tracers > 0) tracers = real4d("tracers",num_tracers,nz,ny,nx);
       convert_coupler_to_dynamics( coupler , state , tracers ); // Convert coupler data to dynamical core format
       real dt_dyn = compute_time_step( coupler );        // Compute maximum stable dynamical core time step
       int ncycles = (int) std::ceil( dt_phys / dt_dyn ); // Determine number of sub-cycles needed for stability
@@ -233,11 +254,15 @@ namespace modules {
       auto &dm         = coupler.get_data_manager_readonly(); // Get data manager for read-only access
       auto tracer_positive = dm.get<bool const,1>("tracer_positive"); // Whether each tracer is positive definite
       // RK3 requires temporary arrays to hold intermediate state and tracers arrays
-      real4d state_tmp   ("state_tmp"   ,num_state  ,nz,ny,nx);
-      real4d tracers_tmp ("tracers_tmp" ,num_tracers,nz,ny,nx);
+      real4d state_tmp("state_tmp",num_state,nz,ny,nx);
+      real4d tracers_tmp;
       // To hold tendencies (time derivatives of state and tracers)
-      real4d state_tend  ("state_tend"  ,num_state  ,nz,ny,nx);
-      real4d tracers_tend("tracers_tend",num_tracers,nz,ny,nx);
+      real4d state_tend("state_tend",num_state,nz,ny,nx);
+      real4d tracers_tend;
+      if (num_tracers > 0) {
+        tracers_tmp  = real4d("tracers_tmp" ,num_tracers,nz,ny,nx);
+        tracers_tend = real4d("tracers_tend",num_tracers,nz,ny,nx);
+      }
 
       // Set immersed boundaries in state and tracers to hydrostasis at rest
       enforce_immersed_boundaries( coupler , state , tracers );
@@ -324,11 +349,15 @@ namespace modules {
       auto &dm         = coupler.get_data_manager_readonly(); // Get data manager for read-only access
       auto tracer_positive = dm.get<bool const,1>("tracer_positive"); // Whether each tracer is positive definite
       // SSPRK3 requires temporary arrays to hold intermediate state and tracers arrays
-      real4d state_tmp   ("state_tmp"   ,num_state  ,nz,ny,nx);
-      real4d tracers_tmp ("tracers_tmp" ,num_tracers,nz,ny,nx);
+      real4d state_tmp("state_tmp",num_state,nz,ny,nx);
+      real4d tracers_tmp;
       // To hold tendencies (time derivatives of state and tracers)
-      real4d state_tend  ("state_tend"  ,num_state  ,nz,ny,nx);
-      real4d tracers_tend("tracers_tend",num_tracers,nz,ny,nx);
+      real4d state_tend("state_tend",num_state,nz,ny,nx);
+      real4d tracers_tend;
+      if (num_tracers > 0) {
+        tracers_tmp  = real4d("tracers_tmp" ,num_tracers,nz,ny,nx);
+        tracers_tend = real4d("tracers_tend",num_tracers,nz,ny,nx);
+      }
 
       // Set immersed boundaries in state and tracers to hydrostasis at rest
       enforce_immersed_boundaries( coupler , state , tracers );
@@ -430,11 +459,15 @@ namespace modules {
       auto &dm         = coupler.get_data_manager_readonly();  // Get data manager for read-only access
       auto tracer_positive = dm.get<bool const,1>("tracer_positive"); // Whether each tracer is positive definite
       // SSPRK3 requires temporary arrays to hold intermediate state and tracers arrays
-      real4d state_tmp   ("state_tmp"   ,num_state  ,nz,ny,nx);
-      real4d tracers_tmp ("tracers_tmp" ,num_tracers,nz,ny,nx);
+      real4d state_tmp("state_tmp",num_state,nz,ny,nx);
+      real4d tracers_tmp;
       // To hold tendencies (time derivatives of state and tracers)
-      real4d state_tend  ("state_tend"  ,num_state  ,nz,ny,nx);
-      real4d tracers_tend("tracers_tend",num_tracers,nz,ny,nx);
+      real4d state_tend("state_tend",num_state,nz,ny,nx);
+      real4d tracers_tend;
+      if (num_tracers > 0) {
+        tracers_tmp  = real4d("tracers_tmp" ,num_tracers,nz,ny,nx);
+        tracers_tend = real4d("tracers_tend",num_tracers,nz,ny,nx);
+      }
 
       // Set immersed boundaries in state and tracers to hydrostasis at rest
       enforce_immersed_boundaries( coupler , state , tracers );
@@ -1031,6 +1064,11 @@ namespace modules {
         flux_z(idW,k,j,i) += p_z(k,j,i);  // Momentum flux includes pressure
       });
 
+      // Add user-specified fluxes after the dycore flux construction and before computing flux divergences.
+      for (auto const &callback : flux_addition_callbacks) {
+        callback(coupler,state,tracers,flux_x,flux_y,flux_z,num_state,dt,istage,icycle);
+      }
+
       //////////////////////////////////////////////////////////////////////////////////////////////
       // COMPUTE TENDENCIES FROM FLUX DIVERGENCES AND SOURCE TERMS
       //////////////////////////////////////////////////////////////////////////////////////////////
@@ -1342,8 +1380,9 @@ namespace modules {
       auto hy_pressure_cells = coupler.get_data_manager_readonly().get<real const,1>("hy_pressure_cells");
       auto hy_dens_cells     = coupler.get_data_manager_readonly().get<real const,1>("hy_dens_cells");
       auto hy_theta_cells    = coupler.get_data_manager_readonly().get<real const,1>("hy_theta_cells");
-      real4d state  ("state"  ,num_state  ,nz,ny,nx); // State variables
-      real4d tracers("tracers",num_tracers,nz,ny,nx); // Tracer variables
+      real4d state("state",num_state,nz,ny,nx); // State variables
+      real4d tracers;
+      if (num_tracers > 0) tracers = real4d("tracers",num_tracers,nz,ny,nx);
       convert_coupler_to_dynamics( coupler , state , tracers ); // Convert coupler data to dynamics format
       real4d fields_loc("fields_loc",num_state+num_tracers+1,nz+2*hs,ny+2*hs,nx+2*hs); // Local fields with halos
       bool rsst = coupler.get_option<bool>("dycore_rsst",false) || (coupler.get_option<real>("dycore_cs",350) != 350);
@@ -1472,9 +1511,11 @@ namespace modules {
 
       auto immersed_prop       = dm.get<real const,3>("immersed_proportion");
       auto immersed_prop_halos = dm.get<real,3>("dycore_immersed_proportion_halos");
+      int constexpr imm_hs = 1;
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) ,
                                               KOKKOS_LAMBDA (int k, int j, int i) {
-        immersed_prop_halos(hs+k,hs+j,hs+i) = immersed_prop(k,j,i) > immersed_thresh ? 1 : 0;
+        immersed_prop_halos(hs+k,hs+j,hs+i) =
+        immersed_prop(imm_hs+k,imm_hs+j,imm_hs+i) > immersed_thresh ? 1 : 0;
       });
 
       // Exchanging x before y propagates the physical-domain values into the horizontal corner halos.
@@ -1590,6 +1631,10 @@ namespace modules {
         if (py == nproc_y-1) { // If we're at the north edge process of the domain
           dm.register_and_allocate<FLOC>("dycore_ghost_y2",{max_cycles,nstage,num_state+num_tracers+1,nz,hs,nx});
         }
+        if (dm.entry_exists("dycore_ghost_x1")) dm.get<FLOC,6>("dycore_ghost_x1") = 0;
+        if (dm.entry_exists("dycore_ghost_x2")) dm.get<FLOC,6>("dycore_ghost_x2") = 0;
+        if (dm.entry_exists("dycore_ghost_y1")) dm.get<FLOC,6>("dycore_ghost_y1") = 0;
+        if (dm.entry_exists("dycore_ghost_y2")) dm.get<FLOC,6>("dycore_ghost_y2") = 0;
       }
 
       // Compute the metric jacobian (dz/dzeta) where zeta is the k interface index
@@ -1624,10 +1669,12 @@ namespace modules {
 
       // Accumulate arrays that determine whethe each tracer adds mass and whether each tracer is positive definite
       // Do this on the host at first since it involves std::string operations
-      bool1d tracer_adds_mass("tracer_adds_mass",num_tracers);
-      bool1d tracer_positive ("tracer_positive" ,num_tracers);
+      bool1d tracer_adds_mass("tracer_adds_mass",std::max(1,num_tracers));
+      bool1d tracer_positive ("tracer_positive" ,std::max(1,num_tracers));
       auto tracer_adds_mass_host = tracer_adds_mass.createHostCopy();
       auto tracer_positive_host  = tracer_positive .createHostCopy();
+      tracer_adds_mass_host = false;
+      tracer_positive_host  = false;
       for (int tr=0; tr < num_tracers; tr++) {
         std::string tracer_desc;
         bool        tracer_found, positive, adds_mass, diffuse;
@@ -1638,17 +1685,22 @@ namespace modules {
       // Copy to device, register in coupler data manager, and store in data manager memory
       tracer_positive_host .deep_copy_to(tracer_positive );
       tracer_adds_mass_host.deep_copy_to(tracer_adds_mass);
-      dm.register_and_allocate<bool>("tracer_adds_mass",{num_tracers});
+      dm.register_and_allocate<bool>("tracer_adds_mass",{std::max(1,num_tracers)});
       auto dm_tracer_adds_mass = dm.get<bool,1>("tracer_adds_mass");
       tracer_adds_mass.deep_copy_to(dm_tracer_adds_mass);
-      dm.register_and_allocate<bool>("tracer_positive",{num_tracers});
+      dm.register_and_allocate<bool>("tracer_positive",{std::max(1,num_tracers)});
       auto dm_tracer_positive = dm.get<bool,1>("tracer_positive");
       tracer_positive.deep_copy_to(dm_tracer_positive);
 
       // Allocate state and tracer arrays, and convert coupler data to dynamics format for
       //  computing the initial hydrostatic profiles of density, potential temperature, and pressure
-      real4d state  ("state"  ,num_state  ,nz,ny,nx);  state   = 0;
-      real4d tracers("tracers",num_tracers,nz,ny,nx);  tracers = 0;
+      real4d state("state",num_state,nz,ny,nx);
+      real4d tracers;
+      state = 0;
+      if (num_tracers > 0) {
+        tracers = real4d("tracers",num_tracers,nz,ny,nx);
+        tracers = 0;
+      }
       convert_coupler_to_dynamics( coupler , state , tracers );
       // Compute the average column of density, potential temperature, and pressure for use
       //  in initializing the hydrostatic profiles including halo cells
@@ -1787,14 +1839,11 @@ namespace modules {
       create_immersed_proportion_halos( coupler );
       compute_hydrostasis_edges       ( coupler );
 
-      // Register immersed_proportion as an output and restart variable
-      coupler.register_output_variable<real>( "immersed_proportion" , core::Coupler::DIMS_3D      );
-
       // Create an output module to be called during coupler.write_output() to write hydrostatic profiles
       //   and write perturbations of potential temperature, pressure, and density to file
       // coupler : reference to the coupler object
-      // nc      : reference to the SimplePNetCDF object for writing output (open and not in define mode)
-      coupler.register_write_output_module( [=] (core::Coupler &coupler, yakl::SimplePNetCDF &nc) {
+      // nc      : reference to the FileIO object for writing output (open and not in define mode)
+      coupler.register_write_output_module( [=] (core::Coupler &coupler, core::FileIO &nc) {
         auto i_beg = coupler.get_i_beg(); // Get local starting indices in x and y directions
         auto j_beg = coupler.get_j_beg(); // Get local starting indices in x and y directions
         auto nz    = coupler.get_nz();    // Get local number of cells in z-direction (not including halos)
@@ -1802,19 +1851,37 @@ namespace modules {
         auto nx    = coupler.get_nx();    // Get local number of cells in x-direction (not including halos)
         nc.redef();  // re-enter define mode to add new dimensions and variables
         nc.create_dim( "z_halo" , coupler.get_nz()+2*hs );         // Vertical dimension with halos
+        nc.create_var<real>( "z_halo"             , {"z_halo"});    // Define haloed vertical coordinate
         nc.create_var<real>( "hy_dens_cells"     , {"z_halo"});    // Define hydrostatic density variable
         nc.create_var<real>( "hy_theta_cells"    , {"z_halo"});    // Define hydrostatic potential temperature variable
         nc.create_var<real>( "hy_pressure_cells" , {"z_halo"});    // Define hydrostatic pressure variable
+        nc.writeVariableAttribute(std::string("m")       ,"z_halo"            ,"units");
+        nc.writeVariableAttribute(std::string("z_halo")  ,"hy_dens_cells"     ,"coordinates");
+        nc.writeVariableAttribute(std::string("kg/m^3")  ,"hy_dens_cells"     ,"units");
+        nc.writeVariableAttribute(std::string("z_halo")  ,"hy_theta_cells"    ,"coordinates");
+        nc.writeVariableAttribute(std::string("K")       ,"hy_theta_cells"    ,"units");
+        nc.writeVariableAttribute(std::string("z_halo")  ,"hy_pressure_cells" ,"coordinates");
+        nc.writeVariableAttribute(std::string("Pa")      ,"hy_pressure_cells" ,"units");
+        nc.writeGlobalAttribute(hs,"dycore_hs");
         // nc.create_var<real>( "theta_pert"        , {"z","y","x"}); // Define potential temperature perturbation variable
         // nc.create_var<real>( "pressure_pert"     , {"z","y","x"}); // Define pressure perturbation variable
         // nc.create_var<real>( "density_pert"      , {"z","y","x"}); // Define density perturbation variable
         nc.enddef(); // Exit define mode to write data
+        auto const zmid = coupler.get_zmid();
+        auto const dz   = coupler.get_dz();
+        real1d z_halo("z_halo_output",nz+2*hs);
+        yakl::parallel_for(YAKL_AUTO_LABEL(),nz+2*hs,KOKKOS_LAMBDA (int k) {
+          if      (k < hs   ) z_halo(k) = zmid(0    )-(hs-k)*dz(0   );
+          else if (k >= hs+nz) z_halo(k) = zmid(nz-1)+(k-hs-nz+1)*dz(nz-1);
+          else                  z_halo(k) = zmid(k-hs);
+        });
         nc.begin_indep_data(); // Enter independent data mode to write 1-D arrays from main task only
         auto &dm = coupler.get_data_manager_readonly(); // Get data manager as read-only
         // Write hydrostatic profiles from main task only
-        if (coupler.is_mainproc()) nc.write( dm.get<real const,1>("hy_dens_cells"    ) , "hy_dens_cells"     );
-        if (coupler.is_mainproc()) nc.write( dm.get<real const,1>("hy_theta_cells"   ) , "hy_theta_cells"    );
-        if (coupler.is_mainproc()) nc.write( dm.get<real const,1>("hy_pressure_cells") , "hy_pressure_cells" );
+        if (coupler.is_mainproc()) nc.write( z_halo                                      , "z_halo"           );
+        if (coupler.is_mainproc()) nc.write_data_manager<real,1>(dm,"hy_dens_cells"    ,"hy_dens_cells"    );
+        if (coupler.is_mainproc()) nc.write_data_manager<real,1>(dm,"hy_theta_cells"   ,"hy_theta_cells"   );
+        if (coupler.is_mainproc()) nc.write_data_manager<real,1>(dm,"hy_pressure_cells","hy_pressure_cells");
         nc.end_indep_data(); // Exit independent data mode to write 3-D perturbation arrays
         // // Allocate state and tracer arrays, and convert coupler data to dynamics format to compute perturbations
         // real4d state  ("state"  ,num_state  ,nz,ny,nx);
@@ -1845,8 +1912,8 @@ namespace modules {
 
       // Register a restart module to read in hydrostatic profiles from file
       // coupler : reference to the coupler object
-      // nc      : reference to the SimplePNetCDF object for reading restart data (opened)
-      coupler.register_overwrite_with_restart_module( [=, this] (core::Coupler &coupler, yakl::SimplePNetCDF &nc) {
+      // nc      : reference to the FileIO object for reading restart data (opened)
+      coupler.register_overwrite_with_restart_module( [=, this] (core::Coupler &coupler, core::FileIO &nc) {
         auto &dm = coupler.get_data_manager_readwrite();
         nc.read_all(dm.get<real,1>("hy_dens_cells"    ),"hy_dens_cells"    ,{0});
         nc.read_all(dm.get<real,1>("hy_theta_cells"   ),"hy_theta_cells"   ,{0});

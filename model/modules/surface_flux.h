@@ -30,8 +30,9 @@ namespace modules {
       int  idTKE = -1;
       for (int tr=0; tr < tracer_names.size(); tr++) { if (tracer_names.at(tr) == "TKE") { idTKE = tr; break; } }
       coupler.set_option<int>("surface_flux_idTKE",idTKE);
-      real4d state  ("state"  ,num_state  ,nz,ny,nx);
-      real4d tracers("tracers",num_tracers,nz,ny,nx);
+      real4d state("state",num_state,nz,ny,nx);
+      real4d tracers;
+      if (num_tracers > 0) tracers = real4d("tracers",num_tracers,nz,ny,nx);
       convert_coupler_to_dynamics( coupler , state , tracers );
       dm.register_and_allocate<real>("surface_flux_sfc_ustar",{ny,nx});
       coupler.register_output_variable<real>("surface_flux_sfc_ustar",core::Coupler::DIMS_SURFACE);
@@ -54,7 +55,7 @@ namespace modules {
         imm_theta(0    ,j,i) = imm_theta(1      ,j,i);
         imm_theta(hs+nz,j,i) = imm_theta(hs+nz-1,j,i);
       });
-      coupler.register_write_output_module( [=] (core::Coupler &coupler , yakl::SimplePNetCDF &nc) {
+      coupler.register_write_output_module( [=] (core::Coupler &coupler , core::FileIO &nc) {
         using yakl::SimpleBounds;
         auto nz        = coupler.get_nz();
         auto ny        = coupler.get_ny();
@@ -65,16 +66,31 @@ namespace modules {
         auto imm_theta = dm.get<real const,3>("surface_flux_imm_theta");
         nc.redef();
         if (! nc.dim_exists("zp2")) nc.create_dim( "zp2" , nz+2 );
-        nc.create_var<real>( "surface_flux_imm_theta" , {"zp2","y","x"} );
+        nc.create_var<real >( "zp2"                   , {"zp2"} );
+        nc.create_var<float>( "surface_flux_imm_theta" , {"zp2","y","x"} );
+        nc.writeVariableAttribute(std::string("m")      ,"zp2"                  ,"units");
+        nc.writeVariableAttribute(std::string("zp2 y x"),"surface_flux_imm_theta","coordinates");
+        nc.writeVariableAttribute(std::string("K")      ,"surface_flux_imm_theta","units");
         nc.enddef();
-        real3d imm_theta_loc("imm_theta_loc",nz+2,ny,nx);
+        auto const zmid = coupler.get_zmid();
+        auto const dz   = coupler.get_dz();
+        real1d zp2("zp2_output",nz+2);
+        yakl::parallel_for(YAKL_AUTO_LABEL(),nz+2,KOKKOS_LAMBDA (int k) {
+          if      (k == 0   ) zp2(k) = zmid(0   )-dz(0   );
+          else if (k == nz+1) zp2(k) = zmid(nz-1)+dz(nz-1);
+          else                zp2(k) = zmid(k-1);
+        });
+        float3d imm_theta_loc("imm_theta_loc",nz+2,ny,nx);
         yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz+2,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
           imm_theta_loc(k,j,i) = imm_theta(k,hs+j,hs+i);
         });
+        nc.begin_indep_data();
+        if (coupler.is_mainproc()) nc.write(zp2,"zp2");
+        nc.end_indep_data();
         std::vector<MPI_Offset> start = {(MPI_Offset)0,(MPI_Offset)j_beg,(MPI_Offset)i_beg};
         nc.write_all( imm_theta_loc , "surface_flux_imm_theta" , start );
       });
-      coupler.register_overwrite_with_restart_module( [=] (core::Coupler &coupler , yakl::SimplePNetCDF &nc) {
+      coupler.register_overwrite_with_restart_module( [=] (core::Coupler &coupler , core::FileIO &nc) {
         auto nz        = coupler.get_nz();
         auto ny        = coupler.get_ny();
         auto nx        = coupler.get_nx();
@@ -82,15 +98,20 @@ namespace modules {
         auto j_beg     = coupler.get_j_beg();
         auto &dm       = coupler.get_data_manager_readwrite(); // Get reference to the data manager (read/write)
         auto imm_theta = dm.get<real,3>("surface_flux_imm_theta");
-        real3d imm_theta_loc("imm_theta_loc",nz+2,ny,nx);
+        float3d imm_theta_file("imm_theta_file",nz+2,ny,nx);
         std::vector<MPI_Offset> start = {(MPI_Offset)0,(MPI_Offset)j_beg,(MPI_Offset)i_beg};
-        nc.read_all( imm_theta_loc , "surface_flux_imm_theta" , start );
+        nc.read_all( imm_theta_file , "surface_flux_imm_theta" , start );
         yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz+2,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-          imm_theta(k,hs+j,hs+i) = imm_theta_loc(k,j,i);
+          imm_theta(k,hs+j,hs+i) = imm_theta_file(k,j,i);
         });
         core::MultiField<real,3> fields;
         fields.add_field(imm_theta);
         coupler.halo_exchange( fields , hs );
+        // The 3-D exchange intentionally skips vertical halos, so exchange their horizontal perimeters separately.
+        core::MultiField<real,2> vertical_halos;
+        vertical_halos.add_field(imm_theta.slice<2>(0    ,0,0));
+        vertical_halos.add_field(imm_theta.slice<2>(hs+nz,0,0));
+        coupler.halo_exchange( vertical_halos , hs );
       });
     }
     
@@ -116,8 +137,8 @@ namespace modules {
       auto grav        = coupler.get_option<real>("grav");
       auto idTKE       = coupler.get_option<int >("surface_flux_idTKE");
       auto &dm         = coupler.get_data_manager_readwrite(); // Get reference to the data manager (read/write)
-      auto imm_prop    = dm.get<real const,3>("immersed_proportion_halos"); // Get immersed boundary proportion array
-      auto imm_rough   = dm.get<real const,3>("immersed_roughness_halos" ); // Get immersed boundary roughness array
+      auto imm_prop    = dm.get<real const,3>("immersed_proportion"); // Get immersed boundary proportion array
+      auto imm_rough   = dm.get<real const,3>("immersed_roughness" ); // Get immersed boundary roughness array
       auto imm_theta   = dm.get<real const,3>("surface_flux_imm_theta"   );
       auto sfc_ustar   = dm.get<real      ,2>("surface_flux_sfc_ustar");
       auto sfc_thstar  = dm.get<real      ,2>("surface_flux_sfc_thstar");
@@ -131,8 +152,9 @@ namespace modules {
       auto presc_ustar = coupler.get_option<bool>("surface_flux_use_fixed_ustar"      ,false );
       auto ustar_val   = coupler.get_option<real>("surface_flux_fixed_ustar"          ,0.01  );
       auto imm_th      = coupler.get_option<real>("immersed_threshold"                ,0.5   );
-      real4d state  ("state"  ,num_state  ,nz,ny,nx);
-      real4d tracers("tracers",num_tracers,nz,ny,nx);
+      real4d state("state",num_state,nz,ny,nx);
+      real4d tracers;
+      if (num_tracers > 0) tracers = real4d("tracers",num_tracers,nz,ny,nx);
       convert_coupler_to_dynamics( coupler , state , tracers );
 
       real vk   = 0.40;   // von karman constant
@@ -344,7 +366,13 @@ namespace modules {
 
 
 
-    KOKKOS_INLINE_FUNCTION static void stability_correction( real vk , real mag , real z0 , real th , real th0 ,
+    // #if defined(KOKKOS_ENABLE_HIP)
+    //   KOKKOS_FUNCTION __noinline__
+    //   // __attribute__((optimize("O1")))
+    // #else
+      KOKKOS_INLINE_FUNCTION
+    // #endif
+    static void stability_correction( real vk , real mag , real z0 , real th , real th0 ,
                                                              real grav , real Czil , real nu , real dzloc ,
                                                              bool use_z0h , bool presc_ustar , bool presc_wpthp , real sfc_wpthp ,
                                                              real & ustar , real & thstar ) {
@@ -438,7 +466,7 @@ namespace modules {
       auto  R_v         = coupler.get_option<real>("R_v"    );  // Gas constant for water vapor
       auto  gamma       = coupler.get_option<real>("gamma_d");  // Ratio of specific heats for dry air
       auto  C0          = coupler.get_option<real>("C0"     );  // p = C0 * (rho*theta)^gamma
-      auto  idWV        = coupler.get_option<int >("idWV"   );  // Tracer index for water vapor
+      auto  idWV        = coupler.get_option<int >("idWV",-1);  // Tracer index for water vapor, or -1 if absent
       auto  num_tracers = coupler.get_num_tracers();            // Number of tracers
       auto  &dm         = coupler.get_data_manager_readwrite(); // Get data manager as read-write
       auto  dm_rho_d    = dm.get<real,3>("density_dry");        // Get coupler dry density array
@@ -460,7 +488,7 @@ namespace modules {
         real w     = state(idW,k,j,i);              // w-velocity
         real theta = state(idT,k,j,i);              // Potential temperature
         real press = C0 * pow( rho*theta , gamma ); // Full pressure
-        real rho_v = tracers(idWV,k,j,i);           // Water vapor density
+        real rho_v = idWV >= 0 ? tracers(idWV,k,j,i) : 0;  // Water vapor density
         real rho_d = rho;                           // Dry air density starting value
         // Subtract mass-adding tracers from total density to get dry air density
         for (int tr=0; tr < num_tracers; tr++) { if (tracer_adds_mass(tr)) rho_d -= tracers(tr,k,j,i); }
@@ -492,7 +520,7 @@ namespace modules {
       auto  R_v         = coupler.get_option<real>("R_v"    ); // Gas constant for water vapor
       auto  gamma       = coupler.get_option<real>("gamma_d"); // Ratio of specific heats for dry air
       auto  C0          = coupler.get_option<real>("C0"     ); // p = C0 * (rho*theta)^gamma
-      auto  idWV        = coupler.get_option<int >("idWV"   ); // Tracer index for water vapor
+      auto  idWV        = coupler.get_option<int >("idWV",-1); // Tracer index for water vapor, or -1 if absent
       auto  num_tracers = coupler.get_num_tracers();           // Number of tracers
       auto  &dm         = coupler.get_data_manager_readonly(); // Get data manager as read-only
       auto  dm_rho_d    = dm.get<real const,3>("density_dry"); // Get coupler dry density array
@@ -513,7 +541,7 @@ namespace modules {
         real v     = dm_vvel (k,j,i);                         // v-velocity
         real w     = dm_wvel (k,j,i);                         // w-velocity
         real temp  = dm_temp (k,j,i);                         // Temperature
-        real rho_v = dm_tracers(idWV,k,j,i);                  // Water vapor density
+        real rho_v = idWV >= 0 ? dm_tracers(idWV,k,j,i) : 0; // Water vapor density
         real press = rho_d * R_d * temp + rho_v * R_v * temp; // Full pressure
         real rho = rho_d;                                     // Total density starting value
         // Add mass-adding tracers to dry density to get total density

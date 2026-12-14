@@ -159,7 +159,7 @@ namespace modules {
         auto zmid   = coupler.get_zmid();
         auto myrank = coupler.get_myrank();
         auto imm    = coupler.get_data_manager_readwrite().get<real,3>("immersed_proportion");
-        auto imm_h  = coupler.get_data_manager_readwrite().get<real,3>("immersed_proportion_halos");
+        int constexpr imm_hs = 1;
         // bounds of this MPI task's domain
         real dom_x1  = (i_beg+0 )*dx;
         real dom_x2  = (i_beg+nx)*dx;
@@ -235,8 +235,7 @@ namespace modules {
               }
             }
             // Express the base as an immersed boundary
-            imm  (  k,  j,  i) += static_cast<real>(count)/(N*N*N);
-            imm_h(1+k,1+j,1+i) += static_cast<real>(count)/(N*N*N);
+            imm(imm_hs+k,imm_hs+j,imm_hs+i) += static_cast<real>(count)/(N*N*N);
           });
         }
       }
@@ -342,7 +341,7 @@ namespace modules {
       dm.register_and_allocate<real>("windmill_samp_weight",{nz,ny,nx});
       coupler.register_output_variable<real>( "windmill_samp_weight" , core::Coupler::DIMS_3D );
       // Create an output module in the coupler to dump the windmill portions and the power trace from task zero
-      coupler.register_write_output_module( [=,this] (core::Coupler &coupler, yakl::SimplePNetCDF &nc) {
+      coupler.register_write_output_module( [=,this] (core::Coupler &coupler, core::FileIO &nc) {
         if (trace_size > 0) {
           nc.redef();
           nc.create_dim( "num_time_steps" , trace_size );
@@ -1057,5 +1056,4 @@ namespace modules {
   };
 
 }
-
 
