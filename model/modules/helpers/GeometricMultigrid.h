@@ -1050,7 +1050,7 @@ public:
     }
     auto valid_boundary_pair = [&] (std::string const &lower, std::string const &upper) {
       bool const periodic = lower == "periodic" && upper == "periodic";
-      bool const walls = lower == "wall_free_slip" && upper == "wall_free_slip";
+      bool const walls = core::is_wall_boundary(lower) && core::is_wall_boundary(upper);
       return periodic || walls;
     };
     std::string const bc_x1 = coupler.get_option<std::string>("bc_x1");
@@ -1061,7 +1061,7 @@ public:
     std::string const bc_z2 = coupler.get_option<std::string>("bc_z2");
     if (!valid_boundary_pair(bc_x1,bc_x2) || !valid_boundary_pair(bc_y1,bc_y2) ||
         !valid_boundary_pair(bc_z1,bc_z2)) {
-      endrun("ERROR: GeometricMultigrid supports paired periodic or wall_free_slip boundaries");
+      endrun("ERROR: GeometricMultigrid supports paired periodic or wall boundaries");
     }
 
     root_comm_ = coupler.get_parallel_comm().get_mpi_comm();

@@ -141,7 +141,7 @@ int main(int argc, char** argv) {
       coupler_prec.set_option<std::string>("bc_x2","periodic");
       coupler_prec.set_option<std::string>("bc_y1","periodic");
       coupler_prec.set_option<std::string>("bc_y2","periodic");
-      coupler_prec.set_option<std::string>("bc_z1","wall_free_slip");
+      coupler_prec.set_option<std::string>("bc_z1","wall_frictioned");
       coupler_prec.set_option<std::string>("bc_z2","wall_free_slip");
 
       // Set no-turbine boundaries
@@ -149,7 +149,7 @@ int main(int argc, char** argv) {
       coupler_noturb.set_option<std::string>("bc_x2","precursor");
       coupler_noturb.set_option<std::string>("bc_y1","periodic");
       coupler_noturb.set_option<std::string>("bc_y2","periodic");
-      coupler_noturb.set_option<std::string>("bc_z1","wall_free_slip");
+      coupler_noturb.set_option<std::string>("bc_z1","wall_frictioned");
       coupler_noturb.set_option<std::string>("bc_z2","wall_free_slip");
 
       // Set turbine boundaries
@@ -157,7 +157,7 @@ int main(int argc, char** argv) {
       coupler_turb.set_option<std::string>("bc_x2","precursor");
       coupler_turb.set_option<std::string>("bc_y1","periodic");
       coupler_turb.set_option<std::string>("bc_y2","periodic");
-      coupler_turb.set_option<std::string>("bc_z1","wall_free_slip");
+      coupler_turb.set_option<std::string>("bc_z1","wall_frictioned");
       coupler_turb.set_option<std::string>("bc_z2","wall_free_slip");
 
       // Initialize the modules (init les_closure before dycore so that SGS TKE is registered as a tracer)

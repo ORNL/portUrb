@@ -151,14 +151,14 @@ int main(int argc, char** argv) {
     coupler_main.set_option<std::string>("bc_x2","open");
     coupler_main.set_option<std::string>("bc_y1","open");
     coupler_main.set_option<std::string>("bc_y2","open");
-    coupler_main.set_option<std::string>("bc_z1","wall_free_slip");
+    coupler_main.set_option<std::string>("bc_z1","wall_frictioned");
     coupler_main.set_option<std::string>("bc_z2","wall_free_slip");
 
     coupler_prec.set_option<std::string>("bc_x1","periodic");
     coupler_prec.set_option<std::string>("bc_x2","periodic");
     coupler_prec.set_option<std::string>("bc_y1","periodic");
     coupler_prec.set_option<std::string>("bc_y2","periodic");
-    coupler_prec.set_option<std::string>("bc_z1","wall_free_slip");
+    coupler_prec.set_option<std::string>("bc_z1","wall_frictioned");
     coupler_prec.set_option<std::string>("bc_z2","wall_free_slip");
 
     turbines     .init( coupler_main );

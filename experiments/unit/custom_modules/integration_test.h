@@ -30,7 +30,22 @@ namespace custom_modules {
     }
 
     void check_immersed_proportion_range(real lower, real upper) {
-      auto const field = immersed_proportion_physical();
+      auto const immersed = dm.get<real const,3>("immersed_proportion");
+      auto const roughness = dm.get<real const,3>("immersed_roughness");
+      bool const physical_shape = immersed.extent(0) == coupler.get_nz() &&
+                                  immersed.extent(1) == coupler.get_ny() &&
+                                  immersed.extent(2) == coupler.get_nx() &&
+                                  roughness.extent(0) == coupler.get_nz() &&
+                                  roughness.extent(1) == coupler.get_ny() &&
+                                  roughness.extent(2) == coupler.get_nx();
+      checks++;
+      if (!physical_shape) {
+        valid = false;
+        if (coupler.is_mainproc()) {
+          std::cerr << test_name << ": immersed fields must use local physical extents" << std::endl;
+        }
+      }
+      auto const field = dm.get<real const,3>("immersed_proportion");
       auto const global_min = comm.all_reduce(yakl::intrinsics::minval(field), MPI_MIN);
       auto const global_max = comm.all_reduce(yakl::intrinsics::maxval(field), MPI_MAX);
       check_interval("immersed_proportion range", global_min, global_max, lower, upper);
@@ -48,7 +63,7 @@ namespace custom_modules {
     }
 
     void check_immersed_proportion_mean(real lower, real upper) {
-      auto const field = immersed_proportion_physical();
+      auto const field = dm.get<real const,3>("immersed_proportion");
       auto const global_sum = comm.all_reduce(yakl::intrinsics::sum(field), MPI_SUM);
       auto const global_count = comm.all_reduce(field.size(), MPI_SUM);
       check_scalar("immersed_proportion mean", global_sum / global_count, lower, upper);
@@ -76,7 +91,7 @@ namespace custom_modules {
     }
 
     void check_immersed_proportion_max(real lower, real upper) {
-      auto const field = immersed_proportion_physical();
+      auto const field = dm.get<real const,3>("immersed_proportion");
       auto const global_max = comm.all_reduce(yakl::intrinsics::maxval(field), MPI_MAX);
       check_scalar("immersed_proportion maximum", global_max, lower, upper);
     }
@@ -125,20 +140,6 @@ namespace custom_modules {
         std::cout << test_name << ": PASS (" << global_cells << " cells; " << checks
                   << " final-state physical checks)" << std::endl;
       }
-    }
-
-    real3d immersed_proportion_physical() const {
-      auto const nx = coupler.get_nx();
-      auto const ny = coupler.get_ny();
-      auto const nz = coupler.get_nz();
-      int constexpr imm_hs = 1;
-      auto const immersed = dm.get<real const,3>("immersed_proportion");
-      real3d physical("integration_test_immersed_proportion",nz,ny,nx);
-      yakl::parallel_for(YAKL_AUTO_LABEL(), yakl::SimpleBounds<3>(nz,ny,nx),
-                         KOKKOS_LAMBDA(int k, int j, int i) {
-        physical(k,j,i) = immersed(imm_hs+k,imm_hs+j,imm_hs+i);
-      });
-      return physical;
     }
 
   private:

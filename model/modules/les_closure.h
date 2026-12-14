@@ -144,7 +144,81 @@ namespace modules {
       auto delta_mult     = coupler.get_option<real>("les_closure_delta_multiplier",0.3); // Whether to run in DNS mode (no LES closure)
       auto imm_diff_norm  = coupler.get_option<bool>("les_closure_immersed_diffuse_normal_velocity",true);
       auto &dm            = coupler.get_data_manager_readwrite();               // DataManager for reading/writing variables
-      auto immersed       = dm.get<real const,3>("immersed_proportion");  // Immersed boundary proportion array with halos
+      auto immersed_physical = dm.get<real const,3>("immersed_proportion");
+      core::MultiField<real const,3> immersed_fields;
+      immersed_fields.add_field(immersed_physical);
+      auto immersed_fields_halos = coupler.create_and_exchange_halos(immersed_fields,hs);
+      auto immersed = immersed_fields_halos.get_field(0);
+      auto px = coupler.get_px();
+      auto py = coupler.get_py();
+      auto nproc_x = coupler.get_nproc_x();
+      auto nproc_y = coupler.get_nproc_y();
+      auto bc_x1 = coupler.get_option<std::string>("bc_x1");
+      auto bc_x2 = coupler.get_option<std::string>("bc_x2");
+      auto bc_y1 = coupler.get_option<std::string>("bc_y1");
+      auto bc_y2 = coupler.get_option<std::string>("bc_y2");
+      auto bc_z1 = coupler.get_option<std::string>("bc_z1");
+      auto bc_z2 = coupler.get_option<std::string>("bc_z2");
+      bool const wall_x1 = core::is_wall_boundary(bc_x1);
+      bool const wall_x2 = core::is_wall_boundary(bc_x2);
+      bool const wall_y1 = core::is_wall_boundary(bc_y1);
+      bool const wall_y2 = core::is_wall_boundary(bc_y2);
+      bool const wall_z1 = core::is_wall_boundary(bc_z1);
+      bool const wall_z2 = core::is_wall_boundary(bc_z2);
+      if (px == 0 && bc_x1 != "periodic") {
+        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny+2*hs,hs),KOKKOS_LAMBDA(int k,int j,int ii) {
+          immersed(hs+k,j,hs-1-ii) = wall_x1 ? 1 : 0;
+        });
+      }
+      if (px == nproc_x-1 && bc_x2 != "periodic") {
+        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny+2*hs,hs),KOKKOS_LAMBDA(int k,int j,int ii) {
+          immersed(hs+k,j,hs+nx+ii) = wall_x2 ? 1 : 0;
+        });
+      }
+      if (py == 0 && bc_y1 != "periodic") {
+        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,hs,nx+2*hs),KOKKOS_LAMBDA(int k,int jj,int i) {
+          bool const x_wall = (i < hs && px == 0 && wall_x1) ||
+                              (i >= hs+nx && px == nproc_x-1 && wall_x2);
+          immersed(hs+k,hs-1-jj,i) = wall_y1 || x_wall ? 1 : 0;
+        });
+      }
+      if (py == nproc_y-1 && bc_y2 != "periodic") {
+        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,hs,nx+2*hs),KOKKOS_LAMBDA(int k,int jj,int i) {
+          bool const x_wall = (i < hs && px == 0 && wall_x1) ||
+                              (i >= hs+nx && px == nproc_x-1 && wall_x2);
+          immersed(hs+k,hs+ny+jj,i) = wall_y2 || x_wall ? 1 : 0;
+        });
+      }
+      if (bc_z1 == "periodic") {
+        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(hs,ny+2*hs,nx+2*hs),
+                           KOKKOS_LAMBDA(int kk,int j,int i) {
+          immersed(kk,j,i) = immersed(hs+nz-hs+kk,j,i);
+        });
+      } else {
+        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(hs,ny+2*hs,nx+2*hs),
+                           KOKKOS_LAMBDA(int kk,int j,int i) {
+          bool const y_wall = (j < hs && py == 0 && wall_y1) ||
+                              (j >= hs+ny && py == nproc_y-1 && wall_y2);
+          bool const x_wall = (i < hs && px == 0 && wall_x1) ||
+                              (i >= hs+nx && px == nproc_x-1 && wall_x2);
+          immersed(kk,j,i) = wall_z1 || y_wall || x_wall ? 1 : 0;
+        });
+      }
+      if (bc_z2 == "periodic") {
+        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(hs,ny+2*hs,nx+2*hs),
+                           KOKKOS_LAMBDA(int kk,int j,int i) {
+          immersed(hs+nz+kk,j,i) = immersed(hs+kk,j,i);
+        });
+      } else {
+        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(hs,ny+2*hs,nx+2*hs),
+                           KOKKOS_LAMBDA(int kk,int j,int i) {
+          bool const y_wall = (j < hs && py == 0 && wall_y1) ||
+                              (j >= hs+ny && py == nproc_y-1 && wall_y2);
+          bool const x_wall = (i < hs && px == 0 && wall_x1) ||
+                              (i >= hs+nx && px == nproc_x-1 && wall_x2);
+          immersed(hs+nz+kk,j,i) = wall_z2 || y_wall || x_wall ? 1 : 0;
+        });
+      }
       real constexpr Pr = 0.7;  // Prandtl number for SGS diffusivity
       auto imm_th = coupler.get_option<real>("immersed_threshold",0.5);
       if (! enable_gravity) grav = 0;
@@ -781,6 +855,18 @@ namespace modules {
           tke(hs+k,hs+j,ii) = tke(hs+k,hs+j,hs+0);
         });
       }
+      if (core::is_wall_boundary(coupler.get_option<std::string>("bc_x1")) && coupler.get_px() == 0) {
+        yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny+2*hs,hs) ,
+                            KOKKOS_LAMBDA (int k, int j, int ii) {
+          for (int l=0; l < num_state; l++) {
+            state(l,hs+k,j,ii) = l == idU ? 0 : state(l,hs+k,j,hs);
+          }
+          for (int l=0; l < num_tracers; l++) {
+            tracers(l,hs+k,j,ii) = tracers(l,hs+k,j,hs);
+          }
+          tke(hs+k,j,ii) = tke(hs+k,j,hs);
+        });
+      }
 
       // If my MPI task is on the east x-direction boundary and the BC is open, copy values from the last interior cell
       //   for a zero-gradient BC
@@ -789,6 +875,20 @@ namespace modules {
           for (int l=0; l < num_state  ; l++) state  (l,hs+k,hs+j,hs+nx+ii) = state  (l,hs+k,hs+j,hs+nx-1);
           for (int l=0; l < num_tracers; l++) tracers(l,hs+k,hs+j,hs+nx+ii) = tracers(l,hs+k,hs+j,hs+nx-1);
           tke(hs+k,hs+j,hs+nx+ii) = tke(hs+k,hs+j,hs+nx-1);
+        });
+      }
+      if (core::is_wall_boundary(coupler.get_option<std::string>("bc_x2")) &&
+          coupler.get_px() == coupler.get_nproc_x()-1) {
+        yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny+2*hs,hs) ,
+                            KOKKOS_LAMBDA (int k, int j, int ii) {
+          for (int l=0; l < num_state; l++) {
+            state(l,hs+k,j,hs+nx+ii) =
+                l == idU ? 0 : state(l,hs+k,j,hs+nx-1);
+          }
+          for (int l=0; l < num_tracers; l++) {
+            tracers(l,hs+k,j,hs+nx+ii) = tracers(l,hs+k,j,hs+nx-1);
+          }
+          tke(hs+k,j,hs+nx+ii) = tke(hs+k,j,hs+nx-1);
         });
       }
 
@@ -801,11 +901,11 @@ namespace modules {
           tke(hs+k,jj,hs+i) = tke(hs+k,hs+0,hs+i);
         });
       }
-      if (coupler.get_option<std::string>("bc_y1") == "wall_free_slip" && coupler.get_py() == 0                      ) {
-        yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,hs,nx) , KOKKOS_LAMBDA (int k, int jj, int i) {
-          for (int l=0; l < num_state  ; l++) state  (l,hs+k,jj,hs+i) = l==idV ? 0 : state  (l,hs+k,hs+0,hs+i);
-          for (int l=0; l < num_tracers; l++) tracers(l,hs+k,jj,hs+i) = tracers(l,hs+k,hs+0,hs+i);
-          tke(hs+k,jj,hs+i) = tke(hs+k,hs+0,hs+i);
+      if (core::is_wall_boundary(coupler.get_option<std::string>("bc_y1")) && coupler.get_py() == 0) {
+        yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,hs,nx+2*hs), KOKKOS_LAMBDA (int k, int jj, int i) {
+          for (int l=0; l < num_state  ; l++) state  (l,hs+k,jj,i) = l==idV ? 0 : state(l,hs+k,hs+0,i);
+          for (int l=0; l < num_tracers; l++) tracers(l,hs+k,jj,i) = tracers(l,hs+k,hs+0,i);
+          tke(hs+k,jj,i) = tke(hs+k,hs+0,i);
         });
       }
 
@@ -818,16 +918,17 @@ namespace modules {
           tke(hs+k,hs+ny+jj,hs+i) = tke(hs+k,hs+ny-1,hs+i);
         });
       }
-      if (coupler.get_option<std::string>("bc_y2") == "wall_free_slip" && coupler.get_py() == coupler.get_nproc_y()-1) {
-        yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,hs,nx) , KOKKOS_LAMBDA (int k, int jj, int i) {
-          for (int l=0; l < num_state  ; l++) state  (l,hs+k,hs+ny+jj,hs+i) = l==idV ? 0 : state  (l,hs+k,hs+ny-1,hs+i);
-          for (int l=0; l < num_tracers; l++) tracers(l,hs+k,hs+ny+jj,hs+i) = tracers(l,hs+k,hs+ny-1,hs+i);
-          tke(hs+k,hs+ny+jj,hs+i) = tke(hs+k,hs+ny-1,hs+i);
+      if (core::is_wall_boundary(coupler.get_option<std::string>("bc_y2")) &&
+          coupler.get_py() == coupler.get_nproc_y()-1) {
+        yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,hs,nx+2*hs), KOKKOS_LAMBDA (int k, int jj, int i) {
+          for (int l=0; l < num_state  ; l++) state  (l,hs+k,hs+ny+jj,i) = l==idV ? 0 : state(l,hs+k,hs+ny-1,i);
+          for (int l=0; l < num_tracers; l++) tracers(l,hs+k,hs+ny+jj,i) = tracers(l,hs+k,hs+ny-1,i);
+          tke(hs+k,hs+ny+jj,i) = tke(hs+k,hs+ny-1,i);
         });
       }
 
       // Apply vertical wall conditions at the bottom boundary if desired (zero gradient for all except w-velocity = 0)
-      if (coupler.get_option<std::string>("bc_z1") == "wall_free_slip") {
+      if (core::is_wall_boundary(coupler.get_option<std::string>("bc_z1"))) {
         yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(hs,ny+2*hs,nx+2*hs) ,
                                                 KOKKOS_LAMBDA (int kk, int j, int i) {
           state(idU,kk,j,i) = state(idU,hs+0,j,i);
@@ -865,7 +966,7 @@ namespace modules {
       }
 
       // Apply vertical wall conditions at the top boundary if desired (zero gradient for all except w-velocity = 0)
-      if (coupler.get_option<std::string>("bc_z2") == "wall_free_slip") {
+      if (core::is_wall_boundary(coupler.get_option<std::string>("bc_z2"))) {
         yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(hs,ny+2*hs,nx+2*hs) ,
                                                 KOKKOS_LAMBDA (int kk, int j, int i) {
           state(idU,hs+nz+kk,j,i) = state(idU,hs+nz-1,j,i);

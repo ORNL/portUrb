@@ -127,28 +127,28 @@ namespace modules {
       auto const bc_z2   = coupler.get_option<std::string>("bc_z2");
 
       if (px == 0 && bc_x1 != "periodic") {
-        bool const wall = bc_x1 == "wall_free_slip";
+        bool const wall = core::is_wall_boundary(bc_x1);
         yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<4>(4,nz,ny,hs),
                            KOKKOS_LAMBDA (int l, int k, int j, int ii) {
           fields(l,hs+k,hs+j,hs-1-ii) = wall && l == idRU ? 0 : fields(l,hs+k,hs+j,hs);
         });
       }
       if (px == nproc_x-1 && bc_x2 != "periodic") {
-        bool const wall = bc_x2 == "wall_free_slip";
+        bool const wall = core::is_wall_boundary(bc_x2);
         yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<4>(4,nz,ny,hs),
                            KOKKOS_LAMBDA (int l, int k, int j, int ii) {
           fields(l,hs+k,hs+j,hs+nx+ii) = wall && l == idRU ? 0 : fields(l,hs+k,hs+j,hs+nx-1);
         });
       }
       if (py == 0 && bc_y1 != "periodic") {
-        bool const wall = bc_y1 == "wall_free_slip";
+        bool const wall = core::is_wall_boundary(bc_y1);
         yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<4>(4,nz,hs,nx),
                            KOKKOS_LAMBDA (int l, int k, int jj, int i) {
           fields(l,hs+k,hs-1-jj,hs+i) = wall && l == idRV ? 0 : fields(l,hs+k,hs,hs+i);
         });
       }
       if (py == nproc_y-1 && bc_y2 != "periodic") {
-        bool const wall = bc_y2 == "wall_free_slip";
+        bool const wall = core::is_wall_boundary(bc_y2);
         yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<4>(4,nz,hs,nx),
                            KOKKOS_LAMBDA (int l, int k, int jj, int i) {
           fields(l,hs+k,hs+ny+jj,hs+i) = wall && l == idRV ? 0 : fields(l,hs+k,hs+ny-1,hs+i);
@@ -160,7 +160,7 @@ namespace modules {
           fields(l,kk,hs+j,hs+i) = fields(l,nz+kk,hs+j,hs+i);
         });
       } else {
-        bool const wall = bc_z1 == "wall_free_slip";
+        bool const wall = core::is_wall_boundary(bc_z1);
         yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<4>(4,hs,ny,nx),
                            KOKKOS_LAMBDA (int l, int kk, int j, int i) {
           fields(l,hs-1-kk,hs+j,hs+i) = wall && l == idRW ? 0 : fields(l,hs,hs+j,hs+i);
@@ -172,7 +172,7 @@ namespace modules {
           fields(l,hs+nz+kk,hs+j,hs+i) = fields(l,hs+kk,hs+j,hs+i);
         });
       } else {
-        bool const wall = bc_z2 == "wall_free_slip";
+        bool const wall = core::is_wall_boundary(bc_z2);
         yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<4>(4,hs,ny,nx),
                            KOKKOS_LAMBDA (int l, int kk, int j, int i) {
           fields(l,hs+nz+kk,hs+j,hs+i) = wall && l == idRW ? 0 : fields(l,hs+nz-1,hs+j,hs+i);
@@ -229,12 +229,12 @@ namespace modules {
           static_cast<ProjectionScalar>(screening_inv_length_squared_real);
       coupler.set_option<real>("dycore_anelastic_last_screening_inverse_length_squared",
                                screening_inv_length_squared_real);
-      bool const wall_x1 = coupler.get_option<std::string>("bc_x1") == "wall_free_slip";
-      bool const wall_x2 = coupler.get_option<std::string>("bc_x2") == "wall_free_slip";
-      bool const wall_y1 = coupler.get_option<std::string>("bc_y1") == "wall_free_slip";
-      bool const wall_y2 = coupler.get_option<std::string>("bc_y2") == "wall_free_slip";
-      bool const wall_z1 = coupler.get_option<std::string>("bc_z1") == "wall_free_slip";
-      bool const wall_z2 = coupler.get_option<std::string>("bc_z2") == "wall_free_slip";
+      bool const wall_x1 = core::is_wall_boundary(coupler.get_option<std::string>("bc_x1"));
+      bool const wall_x2 = core::is_wall_boundary(coupler.get_option<std::string>("bc_x2"));
+      bool const wall_y1 = core::is_wall_boundary(coupler.get_option<std::string>("bc_y1"));
+      bool const wall_y2 = core::is_wall_boundary(coupler.get_option<std::string>("bc_y2"));
+      bool const wall_z1 = core::is_wall_boundary(coupler.get_option<std::string>("bc_z1"));
+      bool const wall_z2 = core::is_wall_boundary(coupler.get_option<std::string>("bc_z2"));
       auto const px      = coupler.get_px();
       auto const py      = coupler.get_py();
       auto const nproc_x = coupler.get_nproc_x();
@@ -1272,12 +1272,12 @@ namespace modules {
       bool const periodic_x = coupler.get_option<std::string>("bc_x1") == "periodic";
       bool const periodic_y = coupler.get_option<std::string>("bc_y1") == "periodic";
       bool const periodic_z = coupler.get_option<std::string>("bc_z1") == "periodic";
-      bool const wall_x1 = coupler.get_option<std::string>("bc_x1") == "wall_free_slip";
-      bool const wall_x2 = coupler.get_option<std::string>("bc_x2") == "wall_free_slip";
-      bool const wall_y1 = coupler.get_option<std::string>("bc_y1") == "wall_free_slip";
-      bool const wall_y2 = coupler.get_option<std::string>("bc_y2") == "wall_free_slip";
-      bool const wall_z1 = coupler.get_option<std::string>("bc_z1") == "wall_free_slip";
-      bool const wall_z2 = coupler.get_option<std::string>("bc_z2") == "wall_free_slip";
+      bool const wall_x1 = core::is_wall_boundary(coupler.get_option<std::string>("bc_x1"));
+      bool const wall_x2 = core::is_wall_boundary(coupler.get_option<std::string>("bc_x2"));
+      bool const wall_y1 = core::is_wall_boundary(coupler.get_option<std::string>("bc_y1"));
+      bool const wall_y2 = core::is_wall_boundary(coupler.get_option<std::string>("bc_y2"));
+      bool const wall_z1 = core::is_wall_boundary(coupler.get_option<std::string>("bc_z1"));
+      bool const wall_z2 = core::is_wall_boundary(coupler.get_option<std::string>("bc_z2"));
       int const i_beg_int = static_cast<int>(coupler.get_i_beg());
       int const j_beg_int = static_cast<int>(coupler.get_j_beg());
       int const nx_glob_int = static_cast<int>(nx_glob);

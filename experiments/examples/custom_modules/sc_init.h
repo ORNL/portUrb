@@ -7,7 +7,6 @@
 #include "TransformMatrices.h"
 #include "hydrostasis.h"
 #include "TriMesh.h"
-#include "immersed_fields_io.h"
 
 namespace custom_modules {
 
@@ -88,10 +87,8 @@ namespace custom_modules {
     if (water_vapor_exists) dm_rho_v = dm.get<real,3>("water_vapor");
     real3d dm_immersed_prop("immersed_proportion_init",nz,ny,nx);
     real3d dm_immersed_rough("immersed_roughness_init",nz,ny,nx);
-    real2d dm_surface_rough("surface_roughness",ny,nx);
     dm_immersed_prop  = 0;
     dm_immersed_rough = roughness;
-    dm_surface_rough  = roughness;
     if (water_vapor_exists) dm_rho_v = 0;
     // Quadrature parameters
     const int nqpoints = 9;
@@ -104,7 +101,7 @@ namespace custom_modules {
     coupler.add_option<std::string>("bc_x2","periodic");
     coupler.add_option<std::string>("bc_y1","periodic");
     coupler.add_option<std::string>("bc_y2","periodic");
-    coupler.add_option<std::string>("bc_z1","wall_free_slip");
+    coupler.add_option<std::string>("bc_z1","wall_frictioned");
     coupler.add_option<std::string>("bc_z2","wall_free_slip");
     auto enable_gravity = coupler.get_option<bool>("enable_gravity",true);
 
@@ -228,8 +225,8 @@ namespace custom_modules {
       coupler.set_option<std::string>("bc_x2","periodic");
       coupler.set_option<std::string>("bc_y1","periodic");
       coupler.set_option<std::string>("bc_y2","periodic");
-      coupler.set_option<std::string>("bc_z1","wall_free_slip");
-      coupler.set_option<std::string>("bc_z2","wall_free_slip");
+      coupler.set_option<std::string>("bc_z1","wall_frictioned");
+      coupler.set_option<std::string>("bc_z2","wall_frictioned");
       coupler.set_option<bool>("enable_gravity",false);
       real u0 = coupler.get_option<real>( "constant_uvel"  , 1.   );
       real v0 = coupler.get_option<real>( "constant_vvel"  , 0.   );
@@ -372,11 +369,11 @@ namespace custom_modules {
         coupler.set_option<std::string>("bc_y1","periodic"); // Boundary condition in south  y direction
         coupler.set_option<std::string>("bc_y2","periodic"); // Boundary condition in north  y direction
       } else {
-        coupler.set_option<std::string>("bc_y1","wall_free_slip"); // Boundary condition in south  y direction
-        coupler.set_option<std::string>("bc_y2","wall_free_slip"); // Boundary condition in north  y direction
+        coupler.set_option<std::string>("bc_y1","wall_frictioned"); // Boundary condition in south  y direction
+        coupler.set_option<std::string>("bc_y2","wall_frictioned"); // Boundary condition in north  y direction
       }
-      coupler.set_option<std::string>("bc_z1","wall_free_slip"); // Boundary condition in bottom z direction
-      coupler.set_option<std::string>("bc_z2","wall_free_slip"); // Boundary condition in top    z direction
+      coupler.set_option<std::string>("bc_z1","wall_frictioned"); // Boundary condition in bottom z direction
+      coupler.set_option<std::string>("bc_z2","wall_frictioned"); // Boundary condition in top    z direction
       auto rho   = coupler.get_option<real>("init_density");
       auto T     = coupler.get_option<real>("init_temperature");
       auto u     = coupler.get_option<real>("init_uvel");
@@ -942,42 +939,18 @@ namespace custom_modules {
 
     } // if (init_data == ...)
 
-    int constexpr imm_hs = 1;
-    real2d sfc_rough("surface_roughness_halos",ny+2*imm_hs,nx+2*imm_hs);
-    {
-      core::MultiField<real,3> fields;
-      fields.add_field( dm_immersed_prop  );
-      fields.add_field( dm_immersed_rough );
-      auto fields_halos = coupler.create_and_exchange_halos( fields , imm_hs );
-      std::vector<std::string> dim_names = {"z_halo1","y_halo1","x_halo1"};
-      if (!dm.entry_exists("immersed_proportion")) {
-        dm.register_and_allocate<real>("immersed_proportion",{nz+2*imm_hs,ny+2*imm_hs,nx+2*imm_hs});
-      }
-      if (!dm.entry_exists("immersed_roughness")) {
-        dm.register_and_allocate<real>("immersed_roughness",{nz+2*imm_hs,ny+2*imm_hs,nx+2*imm_hs});
-      }
-      fields_halos.get_field(0).deep_copy_to(dm.get<real,3>("immersed_proportion"));
-      fields_halos.get_field(1).deep_copy_to(dm.get<real,3>("immersed_roughness"));
+    if (!dm.entry_exists("immersed_proportion")) {
+      dm.register_and_allocate<real>("immersed_proportion",{nz,ny,nx});
     }
-    {
-      core::MultiField<real,2> fields;
-      fields.add_field( dm_surface_rough );
-      auto fields_halos = coupler.create_and_exchange_halos( fields , imm_hs );
-      fields_halos.get_field(0).deep_copy_to(sfc_rough);
+    if (!dm.entry_exists("immersed_roughness")) {
+      dm.register_and_allocate<real>("immersed_roughness",{nz,ny,nx});
     }
-
-    auto imm_prop  = dm.get<real,3>("immersed_proportion");
-    auto imm_rough = dm.get<real,3>("immersed_roughness" );
-    auto top_fric  = coupler.get_option<std::string>("init_data") == "channel" ||
-                     coupler.get_option<std::string>("init_data") == "tank_set";
-    yakl::parallel_for( YAKL_AUTO_LABEL() ,
-              SimpleBounds<3>(imm_hs,ny+2*imm_hs,nx+2*imm_hs) , KOKKOS_LAMBDA (int kk, int j, int i) {
-      imm_prop (      kk,j,i) = 1;
-      imm_rough(      kk,j,i) = sfc_rough(j,i);
-      imm_prop (imm_hs+nz+kk,j,i) = top_fric ? 1 : 0;
-      imm_rough(imm_hs+nz+kk,j,i) = sfc_rough(j,i);
-    });
-    modules::register_immersed_fields_io(coupler);
+    dm_immersed_prop.deep_copy_to(dm.get<real,3>("immersed_proportion"));
+    dm_immersed_rough.deep_copy_to(dm.get<real,3>("immersed_roughness"));
+    coupler.register_output_variable<real>("immersed_proportion",core::Coupler::DIMS_3D,
+                                           {{"units",std::string("1")}});
+    coupler.register_output_variable<real>("immersed_roughness",core::Coupler::DIMS_3D,
+                                           {{"units",std::string("m")}});
   }
 
 }
