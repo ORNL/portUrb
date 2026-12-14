@@ -1,16 +1,13 @@
 # ADIOS2 uses find_package even when its parent has already provided Blosc2
-# with add_subdirectory. Report that existing target as the package so ADIOS2
-# links its native Blosc operator to portUrb's single static Blosc2 library.
-if (NOT TARGET Blosc2::blosc2_static)
+# with add_subdirectory. Accept whichever in-tree library variants are present.
+if (NOT TARGET Blosc2::blosc2_shared AND NOT TARGET Blosc2::blosc2_static)
   set(Blosc2_FOUND FALSE)
   return()
 endif()
 
-# c-blosc2's in-tree namespace target is itself an alias, and ADIOS2 attempts
-# to create another alias to the target it selects. CMake forbids aliasing an
-# alias, so expose a real imported interface target that carries the static
-# library for this superbuild.
-if (NOT TARGET Blosc2::blosc2_shared)
+# ADIOS2 prefers the shared target. If c-blosc2 was built static-only, provide
+# a non-alias interface target under the shared name as a static fallback.
+if (NOT TARGET Blosc2::blosc2_shared AND TARGET Blosc2::blosc2_static)
   add_library(Blosc2::blosc2_shared INTERFACE IMPORTED GLOBAL)
   set_property(TARGET Blosc2::blosc2_shared PROPERTY INTERFACE_LINK_LIBRARIES blosc2_static)
 endif()

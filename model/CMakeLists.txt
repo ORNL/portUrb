@@ -100,10 +100,10 @@ if (PORTURB_FILE_IO_BACKEND STREQUAL "adios2")
     set(_porturb_build_testing_defined OFF)
   endif()
 
-  # Build one static Blosc2 library with its fast LZ4/LZ4HC and Zstd compressors.
-  # ADIOS2 links it into its native "blosc" operator, so no runtime plugin is needed.
+  # Build both Blosc2 variants with its fast LZ4/LZ4HC and Zstd compressors.
+  # ADIOS2 links Blosc2 into its native "blosc" operator, so no runtime plugin is needed.
   set(BUILD_STATIC     ON  CACHE BOOL "" FORCE)
-  set(BUILD_SHARED     OFF CACHE BOOL "" FORCE)
+  set(BUILD_SHARED     ON  CACHE BOOL "" FORCE)
   set(BUILD_TESTS      OFF CACHE BOOL "" FORCE)
   set(BUILD_FUZZERS    OFF CACHE BOOL "" FORCE)
   set(BUILD_BENCHMARKS OFF CACHE BOOL "" FORCE)
@@ -115,13 +115,13 @@ if (PORTURB_FILE_IO_BACKEND STREQUAL "adios2")
   set(BLOSC_INSTALL    OFF CACHE BOOL "" FORCE)
   add_subdirectory(${BLOSC2_HOME} ${CMAKE_CURRENT_BINARY_DIR}/c-blosc2 EXCLUDE_FROM_ALL)
   target_include_directories(blosc2_static PUBLIC ${BLOSC2_HOME}/include)
+  target_include_directories(blosc2_shared PUBLIC ${BLOSC2_HOME}/include)
   set_target_properties(blosc2_static PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  set_target_properties(blosc2_shared PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
   set(BUILD_SHARED_LIBS              ON  CACHE BOOL "" FORCE)
   set(BUILD_TESTING                  OFF CACHE BOOL "" FORCE)
   set(ADIOS2_BUILD_EXAMPLES          OFF CACHE BOOL "" FORCE)
-  # FindBlosc2 exposes a non-alias adapter under the shared target name because
-  # ADIOS2 cannot create an alias to c-blosc2's add_subdirectory alias target.
   set(ADIOS2_Blosc2_PREFER_SHARED    ON  CACHE BOOL "" FORCE)
   set(ADIOS2_INSTALL_GENERATE_CONFIG OFF CACHE BOOL "" FORCE)
   set(ADIOS2_LIBADIOS_MODE           ON  CACHE BOOL "" FORCE)
@@ -142,6 +142,25 @@ if (PORTURB_FILE_IO_BACKEND STREQUAL "adios2")
   set(HAVE_shmget OFF CACHE INTERNAL "Disable unused SysV shared-memory support" FORCE)
   set(_porturb_cmake_module_path "${CMAKE_MODULE_PATH}")
   list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+  # ADIOS2 aliases the selected Blosc2 target, but c-blosc2's in-tree target is
+  # already an alias. Wrap it in an interface target to avoid aliasing an alias.
+  set(_adios_detect_options "${ADIOS2_HOME}/cmake/DetectOptions.cmake")
+  file(READ "${_adios_detect_options}" _adios_text)
+  set(_adios_alias_line "add_library(adios2_blosc2 ALIAS \${adios2_blosc2_tgt})")
+  set(_adios_interface_lines
+      "add_library(adios2_blosc2 INTERFACE)\n  target_link_libraries(adios2_blosc2 INTERFACE \${adios2_blosc2_tgt})")
+  string(FIND "${_adios_text}" "${_adios_alias_line}" _adios_alias_pos)
+  if (_adios_alias_pos GREATER_EQUAL 0)
+    string(REPLACE "${_adios_alias_line}" "${_adios_interface_lines}"
+                   _adios_text "${_adios_text}")
+    file(WRITE "${_adios_detect_options}" "${_adios_text}")
+  else()
+    string(FIND "${_adios_text}" "${_adios_interface_lines}" _adios_interface_pos)
+    if (_adios_interface_pos LESS 0)
+      message(FATAL_ERROR
+              "Could not apply the ADIOS2 Blosc2 target workaround in ${_adios_detect_options}")
+    endif()
+  endif()
   add_subdirectory(${ADIOS2_HOME} ${CMAKE_CURRENT_BINARY_DIR}/adios2 EXCLUDE_FROM_ALL)
   set(CMAKE_MODULE_PATH "${_porturb_cmake_module_path}")
   set(CMAKE_Fortran_COMPILER_LOADED "${_porturb_fortran_loaded}")
