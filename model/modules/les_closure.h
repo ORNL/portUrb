@@ -3,6 +3,7 @@
 
 #include "main_header.h"
 #include "coupler.h"
+#include "helpers/immersed_fields.h"
 
 namespace modules {
 
@@ -120,6 +121,17 @@ namespace modules {
           t(k) = theta0;
         }
       });
+
+      dm.register_and_allocate<real>("les_closure_immersed_prop_halos",{nz+2*hs,ny+2*hs,nx+2*hs});
+      auto immersed_prop_halos = dm.get<real,3>("les_closure_immersed_prop_halos");
+      auto immersed_prop = dm.get<real const,3>("immersed_proportion");
+      yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny,nx),KOKKOS_LAMBDA(int k,int j,int i) {
+        immersed_prop_halos(hs+k,hs+j,hs+i) = immersed_prop(k,j,i);
+      });
+      core::MultiField<real,3> immersed_fields;
+      immersed_fields.add_field(immersed_prop_halos);
+      coupler.halo_exchange(immersed_fields,hs);
+      populate_immersed_boundary_halos(coupler,immersed_prop_halos,hs);
     }
 
 
@@ -144,81 +156,7 @@ namespace modules {
       auto delta_mult     = coupler.get_option<real>("les_closure_delta_multiplier",0.3); // Whether to run in DNS mode (no LES closure)
       auto imm_diff_norm  = coupler.get_option<bool>("les_closure_immersed_diffuse_normal_velocity",true);
       auto &dm            = coupler.get_data_manager_readwrite();               // DataManager for reading/writing variables
-      auto immersed_physical = dm.get<real const,3>("immersed_proportion");
-      core::MultiField<real const,3> immersed_fields;
-      immersed_fields.add_field(immersed_physical);
-      auto immersed_fields_halos = coupler.create_and_exchange_halos(immersed_fields,hs);
-      auto immersed = immersed_fields_halos.get_field(0);
-      auto px = coupler.get_px();
-      auto py = coupler.get_py();
-      auto nproc_x = coupler.get_nproc_x();
-      auto nproc_y = coupler.get_nproc_y();
-      auto bc_x1 = coupler.get_option<std::string>("bc_x1");
-      auto bc_x2 = coupler.get_option<std::string>("bc_x2");
-      auto bc_y1 = coupler.get_option<std::string>("bc_y1");
-      auto bc_y2 = coupler.get_option<std::string>("bc_y2");
-      auto bc_z1 = coupler.get_option<std::string>("bc_z1");
-      auto bc_z2 = coupler.get_option<std::string>("bc_z2");
-      bool const wall_x1 = core::is_wall_boundary(bc_x1);
-      bool const wall_x2 = core::is_wall_boundary(bc_x2);
-      bool const wall_y1 = core::is_wall_boundary(bc_y1);
-      bool const wall_y2 = core::is_wall_boundary(bc_y2);
-      bool const wall_z1 = core::is_wall_boundary(bc_z1);
-      bool const wall_z2 = core::is_wall_boundary(bc_z2);
-      if (px == 0 && bc_x1 != "periodic") {
-        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny+2*hs,hs),KOKKOS_LAMBDA(int k,int j,int ii) {
-          immersed(hs+k,j,hs-1-ii) = wall_x1 ? 1 : 0;
-        });
-      }
-      if (px == nproc_x-1 && bc_x2 != "periodic") {
-        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny+2*hs,hs),KOKKOS_LAMBDA(int k,int j,int ii) {
-          immersed(hs+k,j,hs+nx+ii) = wall_x2 ? 1 : 0;
-        });
-      }
-      if (py == 0 && bc_y1 != "periodic") {
-        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,hs,nx+2*hs),KOKKOS_LAMBDA(int k,int jj,int i) {
-          bool const x_wall = (i < hs && px == 0 && wall_x1) ||
-                              (i >= hs+nx && px == nproc_x-1 && wall_x2);
-          immersed(hs+k,hs-1-jj,i) = wall_y1 || x_wall ? 1 : 0;
-        });
-      }
-      if (py == nproc_y-1 && bc_y2 != "periodic") {
-        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,hs,nx+2*hs),KOKKOS_LAMBDA(int k,int jj,int i) {
-          bool const x_wall = (i < hs && px == 0 && wall_x1) ||
-                              (i >= hs+nx && px == nproc_x-1 && wall_x2);
-          immersed(hs+k,hs+ny+jj,i) = wall_y2 || x_wall ? 1 : 0;
-        });
-      }
-      if (bc_z1 == "periodic") {
-        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(hs,ny+2*hs,nx+2*hs),
-                           KOKKOS_LAMBDA(int kk,int j,int i) {
-          immersed(kk,j,i) = immersed(hs+nz-hs+kk,j,i);
-        });
-      } else {
-        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(hs,ny+2*hs,nx+2*hs),
-                           KOKKOS_LAMBDA(int kk,int j,int i) {
-          bool const y_wall = (j < hs && py == 0 && wall_y1) ||
-                              (j >= hs+ny && py == nproc_y-1 && wall_y2);
-          bool const x_wall = (i < hs && px == 0 && wall_x1) ||
-                              (i >= hs+nx && px == nproc_x-1 && wall_x2);
-          immersed(kk,j,i) = wall_z1 || y_wall || x_wall ? 1 : 0;
-        });
-      }
-      if (bc_z2 == "periodic") {
-        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(hs,ny+2*hs,nx+2*hs),
-                           KOKKOS_LAMBDA(int kk,int j,int i) {
-          immersed(hs+nz+kk,j,i) = immersed(hs+kk,j,i);
-        });
-      } else {
-        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(hs,ny+2*hs,nx+2*hs),
-                           KOKKOS_LAMBDA(int kk,int j,int i) {
-          bool const y_wall = (j < hs && py == 0 && wall_y1) ||
-                              (j >= hs+ny && py == nproc_y-1 && wall_y2);
-          bool const x_wall = (i < hs && px == 0 && wall_x1) ||
-                              (i >= hs+nx && px == nproc_x-1 && wall_x2);
-          immersed(hs+nz+kk,j,i) = wall_z2 || y_wall || x_wall ? 1 : 0;
-        });
-      }
+      auto immersed = dm.get<real const,3>("les_closure_immersed_prop_halos");
       real constexpr Pr = 0.7;  // Prandtl number for SGS diffusivity
       auto imm_th = coupler.get_option<real>("immersed_threshold",0.5);
       if (! enable_gravity) grav = 0;

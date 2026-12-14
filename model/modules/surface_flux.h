@@ -2,6 +2,7 @@
 #pragma once
 
 #include "coupler.h"
+#include "helpers/immersed_fields.h"
 
 namespace modules {
 
@@ -17,37 +18,51 @@ namespace modules {
     int  static constexpr hs = 1;
     real static constexpr neut_thresh = 0.05;
 
-    static void apply_wall_theta_halos(core::Coupler const &coupler, real3d const &imm_theta) {
+    void initialize_immersed_field_halos(core::Coupler &coupler) {
       using yakl::SimpleBounds;
       auto const nx = coupler.get_nx();
       auto const ny = coupler.get_ny();
       auto const nz = coupler.get_nz();
-      if (coupler.get_px() == 0 &&
-          core::is_wall_boundary(coupler.get_option<std::string>("bc_x1"))) {
-        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz+2*hs,ny,hs),
-                           KOKKOS_LAMBDA(int k,int j,int ii) {
-          imm_theta(k,hs+j,hs-1-ii) = imm_theta(k,hs+j,hs);
+      auto const bc_z1 = coupler.get_option<std::string>("bc_z1");
+      auto const bc_z2 = coupler.get_option<std::string>("bc_z2");
+      auto const surface_roughness = coupler.get_option<real>("roughness",0.1);
+      bool const periodic_z1 = bc_z1 == "periodic";
+      bool const periodic_z2 = bc_z2 == "periodic";
+      auto &dm = coupler.get_data_manager_readwrite();
+      dm.register_and_allocate<real>("surface_flux_immersed_proportion_halos",
+                                     {nz+2*hs,ny+2*hs,nx+2*hs});
+      dm.register_and_allocate<real>("surface_flux_immersed_roughness_halos",
+                                     {nz+2*hs,ny+2*hs,nx+2*hs});
+      auto const proportion = dm.get<real const,3>("immersed_proportion");
+      auto const roughness = dm.get<real const,3>("immersed_roughness");
+      auto proportion_halos = dm.get<real,3>("surface_flux_immersed_proportion_halos");
+      auto roughness_halos = dm.get<real,3>("surface_flux_immersed_roughness_halos");
+      yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny,nx),KOKKOS_LAMBDA(int k,int j,int i) {
+        proportion_halos(hs+k,hs+j,hs+i) = proportion(k,j,i);
+        roughness_halos(hs+k,hs+j,hs+i) = roughness(k,j,i);
+      });
+      core::MultiField<real,3> fields;
+      fields.add_field(proportion_halos);
+      fields.add_field(roughness_halos);
+      coupler.halo_exchange(fields,hs);
+      populate_immersed_boundary_halos(coupler,proportion_halos,hs,true);
+
+      if (periodic_z1) {
+        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(hs,ny,nx),KOKKOS_LAMBDA(int kk,int j,int i) {
+          roughness_halos(kk,hs+j,hs+i) = roughness_halos(hs+nz-hs+kk,hs+j,hs+i);
+        });
+      } else {
+        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(hs,ny,nx),KOKKOS_LAMBDA(int kk,int j,int i) {
+          roughness_halos(kk,hs+j,hs+i) = surface_roughness;
         });
       }
-      if (coupler.get_px() == coupler.get_nproc_x()-1 &&
-          core::is_wall_boundary(coupler.get_option<std::string>("bc_x2"))) {
-        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz+2*hs,ny,hs),
-                           KOKKOS_LAMBDA(int k,int j,int ii) {
-          imm_theta(k,hs+j,hs+nx+ii) = imm_theta(k,hs+j,hs+nx-1);
+      if (periodic_z2) {
+        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(hs,ny,nx),KOKKOS_LAMBDA(int kk,int j,int i) {
+          roughness_halos(hs+nz+kk,hs+j,hs+i) = roughness_halos(hs+kk,hs+j,hs+i);
         });
-      }
-      if (coupler.get_py() == 0 &&
-          core::is_wall_boundary(coupler.get_option<std::string>("bc_y1"))) {
-        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz+2*hs,hs,nx),
-                           KOKKOS_LAMBDA(int k,int jj,int i) {
-          imm_theta(k,hs-1-jj,hs+i) = imm_theta(k,hs,hs+i);
-        });
-      }
-      if (coupler.get_py() == coupler.get_nproc_y()-1 &&
-          core::is_wall_boundary(coupler.get_option<std::string>("bc_y2"))) {
-        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz+2*hs,hs,nx),
-                           KOKKOS_LAMBDA(int k,int jj,int i) {
-          imm_theta(k,hs+ny+jj,hs+i) = imm_theta(k,hs+ny-1,hs+i);
+      } else {
+        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(hs,ny,nx),KOKKOS_LAMBDA(int kk,int j,int i) {
+          roughness_halos(hs+nz+kk,hs+j,hs+i) = surface_roughness;
         });
       }
     }
@@ -90,7 +105,7 @@ namespace modules {
         imm_theta(0    ,j,i) = imm_theta(1      ,j,i);
         imm_theta(hs+nz,j,i) = imm_theta(hs+nz-1,j,i);
       });
-      apply_wall_theta_halos(coupler,imm_theta);
+      initialize_immersed_field_halos(coupler);
       coupler.register_write_output_module( [=] (core::Coupler &coupler , core::FileIO &nc) {
         using yakl::SimpleBounds;
         auto nz        = coupler.get_nz();
@@ -126,7 +141,7 @@ namespace modules {
         std::vector<MPI_Offset> start = {(MPI_Offset)0,(MPI_Offset)j_beg,(MPI_Offset)i_beg};
         nc.write_all( imm_theta_loc , "surface_flux_imm_theta" , start );
       });
-      coupler.register_overwrite_with_restart_module( [=] (core::Coupler &coupler , core::FileIO &nc) {
+      coupler.register_overwrite_with_restart_module( [=,this] (core::Coupler &coupler , core::FileIO &nc) {
         auto nz        = coupler.get_nz();
         auto ny        = coupler.get_ny();
         auto nx        = coupler.get_nx();
@@ -148,7 +163,7 @@ namespace modules {
         vertical_halos.add_field(imm_theta.slice<2>(0    ,0,0));
         vertical_halos.add_field(imm_theta.slice<2>(hs+nz,0,0));
         coupler.halo_exchange( vertical_halos , hs );
-        apply_wall_theta_halos(coupler,imm_theta);
+        initialize_immersed_field_halos(coupler);
       });
     }
     
@@ -174,76 +189,8 @@ namespace modules {
       auto grav        = coupler.get_option<real>("grav");
       auto idTKE       = coupler.get_option<int >("surface_flux_idTKE");
       auto &dm         = coupler.get_data_manager_readwrite(); // Get reference to the data manager (read/write)
-      auto imm_prop_physical  = dm.get<real const,3>("immersed_proportion");
-      auto imm_rough_physical = dm.get<real const,3>("immersed_roughness");
-      core::MultiField<real const,3> immersed_fields;
-      immersed_fields.add_field(imm_prop_physical);
-      immersed_fields.add_field(imm_rough_physical);
-      auto immersed_fields_halos = coupler.create_and_exchange_halos(immersed_fields,hs);
-      auto imm_prop = immersed_fields_halos.get_field(0);
-      auto imm_rough = immersed_fields_halos.get_field(1);
-      auto px = coupler.get_px();
-      auto py = coupler.get_py();
-      auto nproc_x = coupler.get_nproc_x();
-      auto nproc_y = coupler.get_nproc_y();
-      auto bc_x1 = coupler.get_option<std::string>("bc_x1");
-      auto bc_x2 = coupler.get_option<std::string>("bc_x2");
-      auto bc_y1 = coupler.get_option<std::string>("bc_y1");
-      auto bc_y2 = coupler.get_option<std::string>("bc_y2");
-      auto bc_z1 = coupler.get_option<std::string>("bc_z1");
-      auto bc_z2 = coupler.get_option<std::string>("bc_z2");
-      bool const frictioned_x1 = core::is_frictioned_wall(bc_x1);
-      bool const frictioned_x2 = core::is_frictioned_wall(bc_x2);
-      bool const frictioned_y1 = core::is_frictioned_wall(bc_y1);
-      bool const frictioned_y2 = core::is_frictioned_wall(bc_y2);
-      bool const frictioned_z1 = core::is_frictioned_wall(bc_z1);
-      bool const frictioned_z2 = core::is_frictioned_wall(bc_z2);
-      if (px == 0 && bc_x1 != "periodic") {
-        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny,hs),KOKKOS_LAMBDA(int k,int j,int ii) {
-          imm_prop(hs+k,hs+j,hs-1-ii) = frictioned_x1 ? 1 : 0;
-          imm_rough(hs+k,hs+j,hs-1-ii) = imm_rough_physical(k,j,0);
-        });
-      }
-      if (px == nproc_x-1 && bc_x2 != "periodic") {
-        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny,hs),KOKKOS_LAMBDA(int k,int j,int ii) {
-          imm_prop(hs+k,hs+j,hs+nx+ii) = frictioned_x2 ? 1 : 0;
-          imm_rough(hs+k,hs+j,hs+nx+ii) = imm_rough_physical(k,j,nx-1);
-        });
-      }
-      if (py == 0 && bc_y1 != "periodic") {
-        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,hs,nx),KOKKOS_LAMBDA(int k,int jj,int i) {
-          imm_prop(hs+k,hs-1-jj,hs+i) = frictioned_y1 ? 1 : 0;
-          imm_rough(hs+k,hs-1-jj,hs+i) = imm_rough_physical(k,0,i);
-        });
-      }
-      if (py == nproc_y-1 && bc_y2 != "periodic") {
-        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,hs,nx),KOKKOS_LAMBDA(int k,int jj,int i) {
-          imm_prop(hs+k,hs+ny+jj,hs+i) = frictioned_y2 ? 1 : 0;
-          imm_rough(hs+k,hs+ny+jj,hs+i) = imm_rough_physical(k,ny-1,i);
-        });
-      }
-      if (bc_z1 == "periodic") {
-        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(hs,ny,nx),KOKKOS_LAMBDA(int kk,int j,int i) {
-          imm_prop(kk,hs+j,hs+i) = imm_prop(hs+nz-hs+kk,hs+j,hs+i);
-          imm_rough(kk,hs+j,hs+i) = imm_rough(hs+nz-hs+kk,hs+j,hs+i);
-        });
-      } else {
-        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(hs,ny,nx),KOKKOS_LAMBDA(int kk,int j,int i) {
-          imm_prop(kk,hs+j,hs+i) = frictioned_z1 ? 1 : 0;
-          imm_rough(kk,hs+j,hs+i) = imm_rough_physical(0,j,i);
-        });
-      }
-      if (bc_z2 == "periodic") {
-        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(hs,ny,nx),KOKKOS_LAMBDA(int kk,int j,int i) {
-          imm_prop(hs+nz+kk,hs+j,hs+i) = imm_prop(hs+kk,hs+j,hs+i);
-          imm_rough(hs+nz+kk,hs+j,hs+i) = imm_rough(hs+kk,hs+j,hs+i);
-        });
-      } else {
-        yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(hs,ny,nx),KOKKOS_LAMBDA(int kk,int j,int i) {
-          imm_prop(hs+nz+kk,hs+j,hs+i) = frictioned_z2 ? 1 : 0;
-          imm_rough(hs+nz+kk,hs+j,hs+i) = imm_rough_physical(nz-1,j,i);
-        });
-      }
+      auto imm_prop = dm.get<real const,3>("surface_flux_immersed_proportion_halos");
+      auto imm_rough = dm.get<real const,3>("surface_flux_immersed_roughness_halos");
       auto imm_theta   = dm.get<real const,3>("surface_flux_imm_theta"   );
       auto sfc_ustar   = dm.get<real      ,2>("surface_flux_sfc_ustar");
       auto sfc_thstar  = dm.get<real      ,2>("surface_flux_sfc_thstar");

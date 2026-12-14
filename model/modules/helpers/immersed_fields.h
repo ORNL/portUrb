@@ -4,7 +4,8 @@
 
 namespace modules {
 
-  inline void populate_immersed_boundary_halos(core::Coupler const &coupler, real3d const &halos, int hs) {
+  inline void populate_immersed_boundary_halos(core::Coupler const &coupler, real3d const &halos,
+                                                int hs, bool frictioned_walls_only = false) {
     using yakl::SimpleBounds;
     auto const nx = coupler.get_nx();
     auto const ny = coupler.get_ny();
@@ -21,12 +22,15 @@ namespace modules {
     auto const bc_z2 = coupler.get_option<std::string>("bc_z2");
     bool const periodic_z1 = bc_z1 == "periodic";
     bool const periodic_z2 = bc_z2 == "periodic";
-    bool const wall_x1 = core::is_wall_boundary(bc_x1);
-    bool const wall_x2 = core::is_wall_boundary(bc_x2);
-    bool const wall_y1 = core::is_wall_boundary(bc_y1);
-    bool const wall_y2 = core::is_wall_boundary(bc_y2);
-    bool const wall_z1 = core::is_wall_boundary(bc_z1);
-    bool const wall_z2 = core::is_wall_boundary(bc_z2);
+    auto is_wall = [=](std::string const &bc) {
+      return frictioned_walls_only ? core::is_frictioned_wall(bc) : core::is_wall_boundary(bc);
+    };
+    bool const wall_x1 = is_wall(bc_x1);
+    bool const wall_x2 = is_wall(bc_x2);
+    bool const wall_y1 = is_wall(bc_y1);
+    bool const wall_y2 = is_wall(bc_y2);
+    bool const wall_z1 = is_wall(bc_z1);
+    bool const wall_z2 = is_wall(bc_z2);
 
     if (px == 0 && bc_x1 != "periodic") {
       yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny+2*hs,hs),

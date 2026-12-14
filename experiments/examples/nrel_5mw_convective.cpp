@@ -160,6 +160,8 @@ int main(int argc, char** argv) {
     coupler_prec.set_option<std::string>("bc_y2","periodic");
     coupler_prec.set_option<std::string>("bc_z1","wall_frictioned");
     coupler_prec.set_option<std::string>("bc_z2","wall_free_slip");
+    sfc_flux.initialize_immersed_field_halos(coupler_main);
+    sfc_flux.initialize_immersed_field_halos(coupler_prec);
 
     turbines     .init( coupler_main );
     time_averager.init( coupler_main );
