@@ -9,6 +9,7 @@
 #include <memory>
 
 namespace modules {
+namespace experimental {
 
 
   struct Dynamics_Euler_Stratified {
@@ -1825,4 +1826,5 @@ namespace modules {
 
   };
 
+}
 }

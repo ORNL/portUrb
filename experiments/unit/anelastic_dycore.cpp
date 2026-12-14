@@ -24,7 +24,7 @@ void check_output_metadata(core::Coupler const & coupler, std::string const & fi
   auto const nx = coupler.get_nx();
   auto const ny = coupler.get_ny();
   auto const nz = coupler.get_nz();
-  auto const hs = modules::Dynamics_Euler_Stratified::hs;
+  auto const hs = modules::experimental::Dynamics_Euler_Stratified::hs;
   core::FileIO nc(coupler.get_parallel_comm().get_mpi_comm(),core::FileIO::default_backend());
   nc.open(filename);
 
@@ -165,7 +165,7 @@ void check_native_compression(core::Coupler const & coupler, std::string const &
 }
 
 void check_pressure_face_derivative_order(core::Coupler & coupler) {
-  int constexpr order = modules::Dynamics_Euler_Stratified::ord;
+  int constexpr order = modules::experimental::Dynamics_Euler_Stratified::ord;
   auto derivative_error = [] (real spacing) {
     SArray<real,order> cell_averages;
     for (int ii = 0; ii < order; ii++) {
@@ -293,7 +293,7 @@ real run_case(std::string const & name, int flow, bool with_immersed, int n = 8,
     imm(imm_hs+k,imm_hs+j,imm_hs+i) = immersed ? 1 : 0;
   });
 
-  modules::Dynamics_Euler_Stratified dycore;
+  modules::experimental::Dynamics_Euler_Stratified dycore;
   real const dt = benchmark_case ? dycore.compute_time_step(coupler) : correctness_dt;
   if (benchmark_case) check_pressure_face_derivative_order(coupler);
   dycore.init(coupler);

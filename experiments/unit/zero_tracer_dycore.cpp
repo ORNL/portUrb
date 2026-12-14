@@ -34,7 +34,7 @@ int main(int argc, char **argv) {
       endrun("ERROR: zero-tracer test unexpectedly allocated water_vapor");
     }
 
-    modules::Dynamics_Euler_Stratified dycore;
+    PORTURB_DYCORE_NAMESPACE::Dynamics_Euler_Stratified dycore;
     dycore.init(coupler);
     dycore.time_step(coupler,0.01);
     auto &dm = coupler.get_data_manager_readonly();
