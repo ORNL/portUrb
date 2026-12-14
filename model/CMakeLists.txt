@@ -19,10 +19,11 @@ add_subdirectory(${YAKL_HOME}                                      ${YAKL_BIN}  
 if (Kokkos_ENABLE_HIP)
   option(PORTURB_HIP_KERNEL_RESOURCE_REPORT
          "Generate a per-executable AMD GPU kernel resource report"
-         ON)
+         OFF)
   if (PORTURB_HIP_KERNEL_RESOURCE_REPORT)
     find_program(PORTURB_BASH bash REQUIRED)
-    find_program(PORTURB_ROC_OBJ_LS roc-obj-ls REQUIRED)
+    find_program(PORTURB_LLVM_OBJDUMP llvm-objdump
+                 HINTS "${ROCM_PATH}/llvm/bin" "$ENV{ROCM_PATH}/llvm/bin" REQUIRED)
     find_program(PORTURB_LLVM_NM llvm-nm
                  HINTS "${ROCM_PATH}/llvm/bin" "$ENV{ROCM_PATH}/llvm/bin" REQUIRED)
     find_program(PORTURB_LLVM_READOBJ llvm-readobj
@@ -61,7 +62,7 @@ if (Kokkos_ENABLE_HIP)
                     --output "$<TARGET_FILE_DIR:${porturb_target}>/${porturb_target}.hip_kernel_resources.txt"
                     --source-root "${PORTURB_HOME}"
                     --remarks-dir "${porturb_target_binary_dir}/CMakeFiles/${porturb_target}.dir"
-                    --roc-obj-ls "${PORTURB_ROC_OBJ_LS}"
+                    --llvm-objdump "${PORTURB_LLVM_OBJDUMP}"
                     --llvm-nm "${PORTURB_LLVM_NM}"
                     --llvm-readobj "${PORTURB_LLVM_READOBJ}"
                     --llvm-symbolizer "${PORTURB_LLVM_SYMBOLIZER}"

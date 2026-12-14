@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
   echo "Usage: $0 --executable FILE --output FILE --source-root DIR \\" >&2
-  echo "          --remarks-dir DIR --roc-obj-ls FILE --llvm-nm FILE \\" >&2
+  echo "          --remarks-dir DIR --llvm-objdump FILE --llvm-nm FILE \\" >&2
   echo "          --llvm-readobj FILE --llvm-symbolizer FILE" >&2
 }
 
@@ -12,7 +12,7 @@ executable=""
 output=""
 source_root=""
 remarks_dir=""
-roc_obj_ls=""
+llvm_objdump=""
 llvm_nm=""
 llvm_readobj=""
 llvm_symbolizer=""
@@ -23,7 +23,7 @@ while (( $# > 0 )); do
     --output)          output="$2";          shift 2 ;;
     --source-root)     source_root="$2";     shift 2 ;;
     --remarks-dir)     remarks_dir="$2";     shift 2 ;;
-    --roc-obj-ls)      roc_obj_ls="$2";      shift 2 ;;
+    --llvm-objdump)    llvm_objdump="$2";    shift 2 ;;
     --llvm-nm)         llvm_nm="$2";         shift 2 ;;
     --llvm-readobj)    llvm_readobj="$2";    shift 2 ;;
     --llvm-symbolizer) llvm_symbolizer="$2"; shift 2 ;;
@@ -32,7 +32,7 @@ while (( $# > 0 )); do
   esac
 done
 
-if [[ -z "$executable" || -z "$output" || -z "$source_root" || -z "$roc_obj_ls" ||
+if [[ -z "$executable" || -z "$output" || -z "$source_root" || -z "$llvm_objdump" ||
       -z "$llvm_nm" || -z "$llvm_readobj" || -z "$llvm_symbolizer" ]]; then
   usage
   exit 2
@@ -43,9 +43,20 @@ if [[ ! -f "$executable" ]]; then
   exit 1
 fi
 
+executable_dir="$(cd "$(dirname "$executable")" && pwd -P)"
+executable="$executable_dir/$(basename "$executable")"
 source_root="$(cd "$source_root" && pwd -P)"
 temporary_dir="$(mktemp -d "${TMPDIR:-/tmp}/porturb-hip-resources.XXXXXX")"
 trap 'rm -rf "$temporary_dir"' EXIT
+
+offload_dir="$temporary_dir/offload"
+mkdir "$offload_dir"
+ln -s "$executable" "$offload_dir/executable"
+# Filter by the extracted image names; ROCm 7.0.2 reverses --arch-name matching.
+(
+  cd "$offload_dir"
+  "$llvm_objdump" --offloading --headers executable >/dev/null
+)
 
 all_rows="$temporary_dir/all_rows.tsv"
 : > "$all_rows"
@@ -80,17 +91,8 @@ awk 'BEGIN { OFS=sprintf("%c", 9) } { occupancy[$1]=$2 } END { for (name in occu
 declare -A seen_images
 image_index=0
 
-while IFS= read -r listing; do
-  [[ "$listing" == *amdgcn-amd-amdhsa* ]] || continue
-  if [[ ! "$listing" =~ offset=([^\&]+)\&size=([^[:space:]]+) ]]; then
-    continue
-  fi
-  offset="${BASH_REMATCH[1]}"
-  size="${BASH_REMATCH[2]}"
-  image="$temporary_dir/image-${image_index}.co"
+while IFS= read -r -d '' image; do
   image_index=$((image_index+1))
-  dd if="$executable" of="$image" iflag=skip_bytes,count_bytes \
-     skip="$offset" count="$size" status=none
 
   image_key="$(cksum < "$image")"
   if [[ -n "${seen_images[$image_key]:-}" ]]; then
@@ -260,7 +262,7 @@ while IFS= read -r listing; do
     { print file[$1], line[$1], config[$1], $5, $6, $7, $8, $9 }
   ' "$locations" "$kernels" > "$image_rows"
   cat "$image_rows" >> "$all_rows"
-done < <("$roc_obj_ls" "$executable")
+done < <(find "$offload_dir" -maxdepth 1 -type f -name '*amdgcn-amd-amdhsa*' -print0 | sort -z)
 
 if [[ ! -s "$all_rows" ]]; then
   echo "HIP resource report: no AMD GPU kernels found in $executable" >&2
