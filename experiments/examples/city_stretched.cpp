@@ -105,7 +105,7 @@ int main(int argc, char** argv) {
     coupler_prec.set_option<std::string>("bc_x2","periodic");
     coupler_prec.set_option<std::string>("bc_y1","periodic");
     coupler_prec.set_option<std::string>("bc_y2","periodic");
-    coupler_prec.set_option<std::string>("bc_z1","wall_free_slip");
+    coupler_prec.set_option<std::string>("bc_z1","wall_frictioned");
     coupler_prec.set_option<std::string>("bc_z2","wall_free_slip");
 
     // Set the boundary conditions on the main simulation
@@ -113,7 +113,7 @@ int main(int argc, char** argv) {
     coupler_main.set_option<std::string>("bc_x2","precursor");
     coupler_main.set_option<std::string>("bc_y1","precursor");
     coupler_main.set_option<std::string>("bc_y2","precursor");
-    coupler_main.set_option<std::string>("bc_z1","wall_free_slip");
+    coupler_main.set_option<std::string>("bc_z1","wall_frictioned");
     coupler_main.set_option<std::string>("bc_z2","wall_free_slip");
 
     // Perform initializations on precursor simulation

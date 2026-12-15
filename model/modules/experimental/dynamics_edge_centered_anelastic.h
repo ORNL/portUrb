@@ -3,6 +3,7 @@
 
 #include "main_header.h"
 #include "coupler.h"
+#include "../helpers/immersed_fields.h"
 #include "MultipleFields.h"
 #include "TransformMatrices.h"
 #include "acoustic_projection.h"
@@ -660,12 +661,12 @@ namespace experimental {
       yakl::Array<FLOC ****> flux_x("anelastic_adv_flux_x",nfields,nz,ny,nx+1);
       yakl::Array<FLOC ****> flux_y("anelastic_adv_flux_y",nfields,nz,ny+1,nx);
       yakl::Array<FLOC ****> flux_z("anelastic_adv_flux_z",nfields,nz+1,ny,nx);
-      bool const wall_x1 = coupler.get_option<std::string>("bc_x1") == "wall_free_slip";
-      bool const wall_x2 = coupler.get_option<std::string>("bc_x2") == "wall_free_slip";
-      bool const wall_y1 = coupler.get_option<std::string>("bc_y1") == "wall_free_slip";
-      bool const wall_y2 = coupler.get_option<std::string>("bc_y2") == "wall_free_slip";
-      bool const wall_z1 = coupler.get_option<std::string>("bc_z1") == "wall_free_slip";
-      bool const wall_z2 = coupler.get_option<std::string>("bc_z2") == "wall_free_slip";
+      bool const wall_x1 = core::is_wall_boundary(coupler.get_option<std::string>("bc_x1"));
+      bool const wall_x2 = core::is_wall_boundary(coupler.get_option<std::string>("bc_x2"));
+      bool const wall_y1 = core::is_wall_boundary(coupler.get_option<std::string>("bc_y1"));
+      bool const wall_y2 = core::is_wall_boundary(coupler.get_option<std::string>("bc_y2"));
+      bool const wall_z1 = core::is_wall_boundary(coupler.get_option<std::string>("bc_z1"));
+      bool const wall_z2 = core::is_wall_boundary(coupler.get_option<std::string>("bc_z2"));
       auto const px      = coupler.get_px();
       auto const py      = coupler.get_py();
       auto const nproc_x = coupler.get_nproc_x();
@@ -695,6 +696,9 @@ namespace experimental {
           }
           flux_x(l,k,j,i) = coef*dx_loc*TransformMatrices::edge_hvder(s);
           if (l != idR) flux_x(l,k,j,i) *= static_cast<FLOC>(rho_h(hs+k));
+          if ((px == 0 && i == 0 && wall_x1) || (px == nproc_x-1 && i == nx && wall_x2)) {
+            flux_x(l,k,j,i) = 0;
+          }
         }
       });
       yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<4>(nfields,nz,ny+1,nx),
@@ -753,6 +757,7 @@ namespace experimental {
       yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<3>(nz,ny,nx+1), KOKKOS_LAMBDA (int k, int j, int i) {
         FLOC u = val_x(idU,k,j,i);
         if (immersed(hs+k,hs+j,hs+i-1) > imm_th || immersed(hs+k,hs+j,hs+i) > imm_th) u = 0;
+        if ((px == 0 && i == 0 && wall_x1) || (px == nproc_x-1 && i == nx && wall_x2)) u = 0;
         FLOC const mass_flux = (val_x(idR,k,j,i)+static_cast<FLOC>(rho_h(hs+k)))*u;
         flux_x(idR,k,j,i) += mass_flux;
         flux_x(idU,k,j,i) += mass_flux*u;
@@ -899,10 +904,16 @@ namespace experimental {
       if (px == 0) { // If my rank is on the west edge of the domain
         if (bc_x1 == "periodic") { // Already handled in halo_exchange
         } else if (bc_x1 == "open") {
-          // Simple zero-gradient extrapolation for open boundary
+          // Simple zero-gradient extrapolation for open boundary.
           yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,nz,ny,hs) ,
                                                   KOKKOS_LAMBDA (int l, int k, int j, int ii) {
             fields(l,hs+k,hs+j,hs-1-ii) = fields(l,hs+k,hs+j,hs+0);
+          });
+        } else if (core::is_wall_boundary(bc_x1)) {
+          yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,nz,ny+2*hs,hs) ,
+                                                  KOKKOS_LAMBDA (int l, int k, int j, int ii) {
+            fields(l,hs+k,j,hs-1-ii) =
+                l == idU ? 0 : fields(l,hs+k,j,hs+0);
           });
         } else if (bc_x1 == "precursor") {
           // For inflow boundaries, use precursor data in ghost cells except for pressure field
@@ -918,7 +929,8 @@ namespace experimental {
             }
           });
         } else {
-          std::cout << __FILE__ << ":" << __LINE__ << ": ERROR: bc_x1 can only be periodic or open";
+          std::cout << __FILE__ << ":" << __LINE__
+                    << ": ERROR: bc_x1 can only be periodic, open, precursor, wall_free_slip, or wall_frictioned";
           Kokkos::abort("");
         }
       }
@@ -926,10 +938,16 @@ namespace experimental {
       if (px == nproc_x-1) { // If my rank is on the east edge of the domain
         if (bc_x2 == "periodic") { // Already handled in halo_exchange
         } else if (bc_x2 == "open") {
-          // Simple zero-gradient extrapolation for open boundary
+          // Simple zero-gradient extrapolation for open boundary.
           yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,nz,ny,hs) ,
                                             KOKKOS_LAMBDA (int l, int k, int j, int ii) {
                   fields(l,hs+k,hs+j,hs+nx+ii) = fields(l,hs+k,hs+j,hs+nx-1);
+          });
+        } else if (core::is_wall_boundary(bc_x2)) {
+          yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,nz,ny+2*hs,hs) ,
+                                                  KOKKOS_LAMBDA (int l, int k, int j, int ii) {
+            fields(l,hs+k,j,hs+nx+ii) =
+                l == idU ? 0 : fields(l,hs+k,j,hs+nx-1);
           });
         } else if (bc_x2 == "precursor") {
           // For inflow boundaries, use precursor data in ghost cells except for pressure field
@@ -945,7 +963,8 @@ namespace experimental {
             }
           });
         } else {
-          std::cout << __FILE__ << ":" << __LINE__ << ": ERROR: bc_x2 can only be periodic or open";
+          std::cout << __FILE__ << ":" << __LINE__
+                    << ": ERROR: bc_x2 can only be periodic, open, precursor, wall_free_slip, or wall_frictioned";
           Kokkos::abort("");
         }
       }
@@ -958,12 +977,12 @@ namespace experimental {
                                                   KOKKOS_LAMBDA (int l, int k, int jj, int i) {
             fields(l,hs+k,hs-1-jj,hs+i) = fields(l,hs+k,hs+0,hs+i);
           });
-        } else if (bc_y1 == "wall_free_slip") {
-          // Simple zero-gradient extrapolation for open boundary
-          yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,nz,hs,nx) ,
+        } else if (core::is_wall_boundary(bc_y1)) {
+          // Zero-gradient tangential extrapolation with zero normal velocity.
+          yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,nz,hs,nx+2*hs) ,
                                                   KOKKOS_LAMBDA (int l, int k, int jj, int i) {
-            if (l == idV) { fields(l,hs+k,hs-1-jj,hs+i) = 0; }
-            else          { fields(l,hs+k,hs-1-jj,hs+i) = fields(l,hs+k,hs+0,hs+i); }
+            if (l == idV) { fields(l,hs+k,hs-1-jj,i) = 0; }
+            else          { fields(l,hs+k,hs-1-jj,i) = fields(l,hs+k,hs+0,i); }
           });
         } else if (bc_y1 == "precursor") {
           // For inflow boundaries, use precursor data in ghost cells except for pressure field
@@ -979,7 +998,8 @@ namespace experimental {
             }
           });
         } else {
-          std::cout << __FILE__ << ":" << __LINE__ << ": ERROR: bc_y1 can only be periodic, wall_free_slip, or open";
+          std::cout << __FILE__ << ":" << __LINE__
+                    << ": ERROR: bc_y1 can only be periodic, wall_free_slip, wall_frictioned, or open";
           Kokkos::abort("");
         }
       }
@@ -992,12 +1012,12 @@ namespace experimental {
                                                   KOKKOS_LAMBDA (int l, int k, int jj, int i) {
             fields(l,hs+k,hs+ny+jj,hs+i) = fields(l,hs+k,hs+ny-1,hs+i);
           });
-        } else if (bc_y2 == "wall_free_slip") {
-          // Simple zero-gradient extrapolation for open boundary
-          yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,nz,hs,nx) ,
+        } else if (core::is_wall_boundary(bc_y2)) {
+          // Zero-gradient tangential extrapolation with zero normal velocity.
+          yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,nz,hs,nx+2*hs) ,
                                                   KOKKOS_LAMBDA (int l, int k, int jj, int i) {
-            if (l == idV) { fields(l,hs+k,hs+ny+jj,hs+i) = 0; }
-            else          { fields(l,hs+k,hs+ny+jj,hs+i) = fields(l,hs+k,hs+ny-1,hs+i); }
+            if (l == idV) { fields(l,hs+k,hs+ny+jj,i) = 0; }
+            else          { fields(l,hs+k,hs+ny+jj,i) = fields(l,hs+k,hs+ny-1,i); }
           });
         } else if (bc_y2 == "precursor") {
           // For inflow boundaries, use precursor data in ghost cells except for pressure field
@@ -1013,55 +1033,58 @@ namespace experimental {
             }
           });
         } else {
-          std::cout << __FILE__ << ":" << __LINE__ << ": ERROR: bc_y2 can only be periodic, wall_free_slip, or open";
+          std::cout << __FILE__ << ":" << __LINE__
+                    << ": ERROR: bc_y2 can only be periodic, wall_free_slip, wall_frictioned, or open";
           Kokkos::abort("");
         }
       }
 
-      if (bc_z1 == "wall_free_slip") {
-        // Free-slip wall boundary condition at bottom boundary
-        yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,hs,ny,nx) ,
+      if (core::is_wall_boundary(bc_z1)) {
+        // Both wall types are impermeable with zero-gradient tangential extrapolation.
+        yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,hs,ny+2*hs,nx+2*hs) ,
                                                 KOKKOS_LAMBDA (int l, int kk, int j, int i) {
           if (l == idW) {
-            fields(l,kk,hs+j,hs+i) = 0;
+            fields(l,kk,j,i) = 0;
           } else {
-            fields(l,hs-1-kk,hs+j,hs+i) = fields(l,hs+0,hs+j,hs+i);
+            fields(l,hs-1-kk,j,i) = fields(l,hs+0,j,i);
           }
         });
       } else if (bc_z1 == "periodic") {
         // Periodic boundary condition at bottom boundary
-        yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,hs,ny,nx) ,
+        yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,hs,ny+2*hs,nx+2*hs) ,
                                                 KOKKOS_LAMBDA (int l, int kk, int j, int i) {
-          fields(l,kk,hs+j,hs+i) = fields(l,nz+kk,hs+j,hs+i);
+          fields(l,kk,j,i) = fields(l,nz+kk,j,i);
         });
       } else {
-        std::cout << __FILE__ << ":" << __LINE__ << ": ERROR: bc_z1 can only be periodic or wall_free_slip";
+        std::cout << __FILE__ << ":" << __LINE__
+                  << ": ERROR: bc_z1 can only be periodic, wall_free_slip, or wall_frictioned";
         Kokkos::abort("");
       }
 
-      if (bc_z2 == "wall_free_slip") {
-        // Free-slip wall boundary condition at top boundary
-        yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,hs,ny,nx) ,
+      if (core::is_wall_boundary(bc_z2)) {
+        // Both wall types are impermeable with zero-gradient tangential extrapolation.
+        yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,hs,ny+2*hs,nx+2*hs) ,
                                                 KOKKOS_LAMBDA (int l, int kk, int j, int i) {
           if (l == idW) {
-            fields(l,hs+nz+kk,hs+j,hs+i) = 0;
+            fields(l,hs+nz+kk,j,i) = 0;
           } else {
-            fields(l,hs+nz+kk,hs+j,hs+i) = fields(l,hs+nz-1,hs+j,hs+i);
+            fields(l,hs+nz+kk,j,i) = fields(l,hs+nz-1,j,i);
           }
         });
       } else if (bc_z2 == "open") {
-        yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,hs,ny,nx) ,
+        yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,hs,ny+2*hs,nx+2*hs) ,
                                                 KOKKOS_LAMBDA (int l, int kk, int j, int i) {
-          fields(l,hs+nz+kk,hs+j,hs+i) = fields(l,hs+nz-1,hs+j,hs+i);
+          fields(l,hs+nz+kk,j,i) = fields(l,hs+nz-1,j,i);
         });
       } else if (bc_z2 == "periodic") {
         // Periodic boundary condition at top boundary
-        yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,hs,ny,nx) ,
+        yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,hs,ny+2*hs,nx+2*hs) ,
                                                 KOKKOS_LAMBDA (int l, int kk, int j, int i) {
-          fields(l,hs+nz+kk,hs+j,hs+i) = fields(l,hs+kk,hs+j,hs+i);
+          fields(l,hs+nz+kk,j,i) = fields(l,hs+kk,j,i);
         });
       } else {
-        std::cout << __FILE__ << ":" << __LINE__ << ": ERROR: bc_z2 can only be periodic or wall_free_slip";
+        std::cout << __FILE__ << ":" << __LINE__
+                  << ": ERROR: bc_z2 can only be periodic, wall_free_slip, open, or wall_frictioned";
         Kokkos::abort("");
       }
 
@@ -1244,8 +1267,6 @@ namespace experimental {
       auto ny     = coupler.get_ny();
       auto nx     = coupler.get_nx();
       auto &dm    = coupler.get_data_manager_readwrite();
-      auto wall_B = coupler.get_option<std::string>("bc_z1") == "wall_free_slip";
-      auto wall_T = coupler.get_option<std::string>("bc_z2") == "wall_free_slip";
       auto immersed_thresh = coupler.get_option<real>("immersed_threshold",0.5);
 
       if (! dm.entry_exists("dycore_immersed_proportion_halos")) {
@@ -1254,24 +1275,17 @@ namespace experimental {
 
       auto immersed_prop       = dm.get<real const,3>("immersed_proportion");
       auto immersed_prop_halos = dm.get<real,3>("dycore_immersed_proportion_halos");
-      int constexpr imm_hs = 1;
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) ,
                                               KOKKOS_LAMBDA (int k, int j, int i) {
         immersed_prop_halos(hs+k,hs+j,hs+i) =
-        immersed_prop(imm_hs+k,imm_hs+j,imm_hs+i) > immersed_thresh ? 1 : 0;
+        immersed_prop(k,j,i) > immersed_thresh ? 1 : 0;
       });
 
       // Exchanging x before y propagates the physical-domain values into the horizontal corner halos.
       core::MultiField<real,3> fields_halos;
       fields_halos.add_field( immersed_prop_halos );
       coupler.halo_exchange( fields_halos , hs );
-
-      // Vertical boundaries span the full horizontal allocation so their corner and edge halos are also initialized.
-      yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(hs,ny+2*hs,nx+2*hs) ,
-                                              KOKKOS_LAMBDA (int kk, int j, int i) {
-        immersed_prop_halos(      kk,j,i) = wall_B ? 1 : 0;
-        immersed_prop_halos(hs+nz+kk,j,i) = wall_T ? 1 : 0;
-      });
+      modules::populate_immersed_boundary_halos(coupler,immersed_prop_halos,hs);
 
       // Compute the Chebyshev distance to the nearest immersed cell within 12 cells.
       if (! dm.entry_exists("dycore_immersed_distance")) {
@@ -1283,11 +1297,7 @@ namespace experimental {
       core::MultiField<real,3> fields;
       fields.add_field( immersed_prop_copy );
       auto fields_halos_larger = coupler.create_and_exchange_halos( fields , hsnew );
-      yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(hsnew,ny+2*hsnew,nx+2*hsnew) ,
-                                              KOKKOS_LAMBDA (int kk, int j, int i) {
-        fields_halos_larger(0,         kk,j,i) = wall_B ? 1 : 0;
-        fields_halos_larger(0,hsnew+nz+kk,j,i) = wall_T ? 1 : 0;
-      });
+      modules::populate_immersed_boundary_halos(coupler,fields_halos_larger.get_field(0),hsnew);
       auto immersed_distance = dm.get<real,3>("dycore_immersed_distance");
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) ,
                                               KOKKOS_LAMBDA (int k, int j, int i) {

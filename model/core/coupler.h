@@ -32,6 +32,14 @@ namespace core {
     OutputAttributeValue value;
   };
 
+  inline bool is_wall_boundary(std::string const &boundary_condition) {
+    return boundary_condition == "wall_free_slip" || boundary_condition == "wall_frictioned";
+  }
+
+  inline bool is_frictioned_wall(std::string const &boundary_condition) {
+    return boundary_condition == "wall_frictioned";
+  }
+
   class Coupler {
   protected:
 

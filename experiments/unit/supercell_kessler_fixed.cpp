@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
     coupler.set_option<std::string>("bc_x2","periodic");
     coupler.set_option<std::string>("bc_y1","periodic");
     coupler.set_option<std::string>("bc_y2","periodic");
-    coupler.set_option<std::string>("bc_z1","wall_free_slip");
+    coupler.set_option<std::string>("bc_z1","wall_frictioned");
     coupler.set_option<std::string>("bc_z2","wall_free_slip");
 
     real etime = coupler.get_option<real>("elapsed_time");

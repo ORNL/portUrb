@@ -1,0 +1,83 @@
+#pragma once
+
+#include "coupler.h"
+
+namespace modules {
+
+  inline void populate_immersed_boundary_halos(core::Coupler const &coupler, real3d const &halos,
+                                                int hs, bool frictioned_walls_only = false) {
+    using yakl::SimpleBounds;
+    auto const nx = coupler.get_nx();
+    auto const ny = coupler.get_ny();
+    auto const nz = coupler.get_nz();
+    auto const px = coupler.get_px();
+    auto const py = coupler.get_py();
+    auto const nproc_x = coupler.get_nproc_x();
+    auto const nproc_y = coupler.get_nproc_y();
+    auto const bc_x1 = coupler.get_option<std::string>("bc_x1");
+    auto const bc_x2 = coupler.get_option<std::string>("bc_x2");
+    auto const bc_y1 = coupler.get_option<std::string>("bc_y1");
+    auto const bc_y2 = coupler.get_option<std::string>("bc_y2");
+    auto const bc_z1 = coupler.get_option<std::string>("bc_z1");
+    auto const bc_z2 = coupler.get_option<std::string>("bc_z2");
+    bool const periodic_z1 = bc_z1 == "periodic";
+    bool const periodic_z2 = bc_z2 == "periodic";
+    auto is_wall = [=](std::string const &bc) {
+      return frictioned_walls_only ? core::is_frictioned_wall(bc) : core::is_wall_boundary(bc);
+    };
+    bool const wall_x1 = is_wall(bc_x1);
+    bool const wall_x2 = is_wall(bc_x2);
+    bool const wall_y1 = is_wall(bc_y1);
+    bool const wall_y2 = is_wall(bc_y2);
+    bool const wall_z1 = is_wall(bc_z1);
+    bool const wall_z2 = is_wall(bc_z2);
+
+    if (px == 0 && bc_x1 != "periodic") {
+      yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny+2*hs,hs),
+                         KOKKOS_LAMBDA(int k,int j,int ii) {
+        halos(hs+k,j,hs-1-ii) = wall_x1 ? 1 : 0;
+      });
+    }
+    if (px == nproc_x-1 && bc_x2 != "periodic") {
+      yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny+2*hs,hs),
+                         KOKKOS_LAMBDA(int k,int j,int ii) {
+        halos(hs+k,j,hs+nx+ii) = wall_x2 ? 1 : 0;
+      });
+    }
+    if (py == 0 && bc_y1 != "periodic") {
+      yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,hs,nx+2*hs),
+                         KOKKOS_LAMBDA(int k,int jj,int i) {
+        bool const x_wall = (i < hs && px == 0 && wall_x1) ||
+                            (i >= hs+nx && px == nproc_x-1 && wall_x2);
+        halos(hs+k,hs-1-jj,i) = wall_y1 || x_wall ? 1 : 0;
+      });
+    }
+    if (py == nproc_y-1 && bc_y2 != "periodic") {
+      yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,hs,nx+2*hs),
+                         KOKKOS_LAMBDA(int k,int jj,int i) {
+        bool const x_wall = (i < hs && px == 0 && wall_x1) ||
+                            (i >= hs+nx && px == nproc_x-1 && wall_x2);
+        halos(hs+k,hs+ny+jj,i) = wall_y2 || x_wall ? 1 : 0;
+      });
+    }
+
+    yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(hs,ny+2*hs,nx+2*hs),
+                       KOKKOS_LAMBDA(int kk,int j,int i) {
+      bool const y_wall = (j < hs && py == 0 && wall_y1) ||
+                          (j >= hs+ny && py == nproc_y-1 && wall_y2);
+      bool const x_wall = (i < hs && px == 0 && wall_x1) ||
+                          (i >= hs+nx && px == nproc_x-1 && wall_x2);
+      if (periodic_z1) {
+        halos(kk,j,i) = halos(hs+nz-hs+kk,j,i);
+      } else {
+        halos(kk,j,i) = wall_z1 || y_wall || x_wall ? 1 : 0;
+      }
+      if (periodic_z2) {
+        halos(hs+nz+kk,j,i) = halos(hs+kk,j,i);
+      } else {
+        halos(hs+nz+kk,j,i) = wall_z2 || y_wall || x_wall ? 1 : 0;
+      }
+    });
+  }
+
+}
