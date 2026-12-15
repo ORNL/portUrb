@@ -23,10 +23,10 @@ int main(int argc, char** argv) {
     // auto buoy_theta = config["buoy_theta"].as<bool>();
     // auto rsst       = config["rsst"      ].as<bool>();
 
-    real dx         = 20;
+    real dx         = 10;
     real umax       = 15;
     real cfl        = 0.6;
-    real cs         = 350; // umax*2;
+    real cs         = umax*2; // umax*2;
     bool buoy_theta = true;
     bool rsst       = true;
     // real cs         = 10;
@@ -73,31 +73,6 @@ int main(int argc, char** argv) {
     coupler.set_option<bool       >( "surface_flux_predict_z0h"           , false         );
     coupler.set_option<bool       >( "surface_flux_prescribe_wpthetap"    , false         );
 
-    coupler.set_option<bool       >( "dycore_anelastic_projection_diagnostics"                  , false  );
-    coupler.set_option<bool       >( "dycore_anelastic_check_linearity"                         , false  );
-    coupler.set_option<bool       >( "dycore_anelastic_check_cg_compatibility"                  , true   );
-    coupler.set_option<bool       >( "dycore_anelastic_use_cg"                                  , true   );
-    coupler.set_option<bool       >( "dycore_anelastic_time_linear_solver"                      , false  );
-    coupler.set_option<bool       >( "dycore_anelastic_screening"                               , true   );
-    coupler.set_option<real       >( "dycore_anelastic_projection_beta"                         , 0.0    );
-    coupler.set_option<real       >( "dycore_anelastic_projection_pressure_beta"                , 0.0    );
-    coupler.set_option<bool       >( "dycore_anelastic_use_jacobi_preconditioner"               , false  );
-    coupler.set_option<std::string>( "dycore_anelastic_preconditioner"                          , "GeometricMultigrid");
-    coupler.set_option<int        >( "dycore_anelastic_gmres_restart"                           , 30     );
-    coupler.set_option<int        >( "dycore_anelastic_gmres_max_iters"                         , 500    );
-    coupler.set_option<real       >( "dycore_anelastic_gmres_rel_tol"                           , 1.e-4  );
-    coupler.set_option<real       >( "dycore_anelastic_gmres_abs_tol"                           , 0      );
-    coupler.set_option<bool       >( "dycore_anelastic_gmres_verbose"                           , false  );
-    coupler.set_option<bool       >( "dycore_anelastic_gmres_reorthogonalize"                   , true   );
-    coupler.set_option<int        >( "dycore_anelastic_geometric_multigrid_vcycles"             , 1      );
-    coupler.set_option<int        >( "dycore_anelastic_geometric_multigrid_pre_smooth"          , 2      );
-    coupler.set_option<int        >( "dycore_anelastic_geometric_multigrid_post_smooth"         , 2      );
-    coupler.set_option<int        >( "dycore_anelastic_geometric_multigrid_coarse_smooth"       , 24     );
-    coupler.set_option<int        >( "dycore_anelastic_geometric_multigrid_coarse_cells"        , 32768  );
-    coupler.set_option<int        >( "dycore_anelastic_geometric_multigrid_min_cells_per_rank"  , 131072 );
-    coupler.set_option<real       >( "dycore_anelastic_geometric_multigrid_jacobi_weight"       , 2./3.  );
-    coupler.set_option<int        >( "dycore_anelastic_geometric_multigrid_coarsening_factor"   , 2      );
-
     coupler.init( core::ParallelComm(MPI_COMM_WORLD) ,
                   coupler.generate_levels_equal(nz,zlen) ,
                   ny_glob , nx_glob , ylen , xlen );
@@ -135,7 +110,7 @@ int main(int argc, char** argv) {
     real dt = dtphys_in;
     Kokkos::fence();
     auto tm = std::chrono::high_resolution_clock::now();
-    while (etime < sim_time) {
+    while (etime < sim_time + 1e-10) {
       // If dt <= 0, then set it to the dynamical core's max stable time step
       if (dtphys_in <= 0.) { dt = dycore.compute_time_step(coupler)*dyn_cycle; }
       // If we're about to go past the final time, then limit to time step to exactly hit the final time
