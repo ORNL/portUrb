@@ -2,6 +2,7 @@
 #pragma once
 
 #include "main_header.h"
+#include <cstdint>
 #include <typeinfo>
 #include <variant>
 #include <string>
@@ -28,20 +29,19 @@ namespace core {
       bool              dirty;      // Whether the data has been modified since last reset of dirty flag
     };
 
-    using EntryValue = std::variant< Entry<short int             > ,
-                                     Entry<int                   > ,
-                                     Entry<long int              > ,
-                                     Entry<long long int         > ,
-                                     Entry<unsigned short int    > ,
-                                     Entry<unsigned int          > ,
-                                     Entry<unsigned long int     > ,
-                                     Entry<unsigned long long int> ,
+    using EntryValue = std::variant< Entry<std::int8_t            > ,
+                                     Entry<std::uint8_t           > ,
+                                     Entry<std::int16_t           > ,
+                                     Entry<std::uint16_t          > ,
+                                     Entry<std::int32_t           > ,
+                                     Entry<std::uint32_t          > ,
+                                     Entry<std::int64_t           > ,
+                                     Entry<std::uint64_t          > ,
                                      Entry<float                 > ,
                                      Entry<double                > ,
                                      Entry<long double           > ,
                                      Entry<bool                  > ,
-                                     Entry<char                  > ,
-                                     Entry<unsigned char         > >;
+                                     Entry<char                  > >;
 
     bool static constexpr on_device = std::is_same_v<memSpace,yakl::DeviceSpace>;
 

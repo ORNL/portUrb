@@ -2,6 +2,7 @@
 #pragma once
 
 #include "main_header.h"
+#include "Bitset3D.h"
 #include "DataManager.h"
 #include "FileIO.h"
 #include "MultipleFields.h"
@@ -10,12 +11,16 @@
 #include <cstdint>
 #include <limits>
 #include <variant>
+#include <typeindex>
 
 // The Coupler class holds everything a component or module of this model would need in order to perform its
 // changes to the model state
 
 
 namespace core {
+
+  using ImmersedMask1 = Bitset3D<1,1,1>;
+  using ImmersedMaskType1 = ImmersedMask1::value_type;
 
   // Attribute types are restricted to the portable intersection of PNetCDF CDF-5 and ADIOS2 BP5.
   using OutputAttributeValue = std::variant<
@@ -60,9 +65,69 @@ namespace core {
     struct OutputVar {
       std::string name;       // Variable name
       int         dims;       // Variable dims specification (0 = scalar, 1 = column, 2 = surface, 3 = 3D)
-      size_t      type_hash;  // Hash of the variable type for type checking during output
+      std::type_index type;   // Type used for validation against the DataManager entry
       std::vector<OutputAttribute> attributes; // Portable variable metadata
     };
+
+    template <class T, int Rank>
+    using OutputStorageType = std::conditional_t<
+        std::is_same_v<T,bool>,std::uint8_t,
+        std::conditional_t<std::is_same_v<T,char>,std::int8_t,
+                           std::conditional_t<std::is_floating_point_v<T>,
+                                              std::conditional_t<Rank == 1,double,float>,T>>>;
+
+    template <class Visitor>
+    void visit_output_data_manager_entry(OutputVar const &output_var, Visitor &&visitor) const {
+      auto const entry = dm.entries.find(output_var.name);
+      if (entry == dm.entries.end()) {
+        throw std::runtime_error(std::string("Output DataManager entry not found: ")+output_var.name);
+      }
+      std::visit([&](auto const &value) {
+        using T = typename std::remove_cvref_t<decltype(value)>::value_type;
+        if (output_var.type != std::type_index(typeid(T))) {
+          throw std::runtime_error(std::string("Output DataManager type mismatch: ")+output_var.name);
+        }
+        visitor.template operator()<T>();
+      },entry->second);
+    }
+
+    template <int Rank>
+    void create_output_data_manager_variable(FileIO &nc, OutputVar const &output_var,
+                                             std::vector<std::string> const &dimnames) const {
+      visit_output_data_manager_entry(output_var,[&]<class T>() {
+        using FileType = OutputStorageType<T,Rank>;
+        nc.create_var<FileType>(output_var.name,dimnames);
+      });
+    }
+
+    template <int Rank>
+    void write_output_data_manager_variable(FileIO &nc, OutputVar const &output_var,
+                                            std::vector<MPI_Offset> const &start) const {
+      visit_output_data_manager_entry(output_var,[&]<class T>() {
+        using FileType = OutputStorageType<T,Rank>;
+        if constexpr (Rank == 1) {
+          nc.write_data_manager<T,Rank,FileType>(dm,output_var.name,output_var.name);
+        } else {
+          nc.write_data_manager<T,Rank,FileType>(dm,output_var.name,output_var.name,start);
+        }
+      });
+    }
+
+    template <int Rank>
+    void read_output_data_manager_variable(FileIO &nc, OutputVar const &output_var,
+                                           std::vector<MPI_Offset> const &start) {
+      visit_output_data_manager_entry(output_var,[&]<class T>() {
+        using FileType = OutputStorageType<T,Rank>;
+        auto field = dm.get<T,Rank>(output_var.name);
+        if constexpr (std::is_same_v<T,FileType>) {
+          nc.read_all(field,output_var.name,start);
+        } else {
+          auto file_field = field.template as<FileType>();
+          nc.read_all(file_field,output_var.name,start);
+          file_field.template as<T>().deep_copy_to(field);
+        }
+      });
+    }
 
     real          xlen;          // Domain length in the x-direction in meters
     real          ylen;          // Domain length in the y-direction in meters
@@ -777,12 +842,6 @@ namespace core {
     }
 
 
-    // Get the type hash code for the given templated type (not used directly by user)
-    template <class T> size_t get_type_hash() const {
-      return typeid(typename std::remove_cv<T>::type).hash_code();
-    }
-
-
     // Register an output variable with the coupler for output files
     // name : Name of the variable to output
     // dims : Dimensions of the variable (DIMS_SCALAR, DIMS_COLUMN, DIMS_SURFACE, DIMS_3D)
@@ -790,7 +849,7 @@ namespace core {
     // The variable must be registered with the DataManager using the given name
     //  and allocated with the correct dimensions
     // The variable type T must match the type used when registering the variable with the DataManager
-    //  or an error will be raised during output operations
+    //  or registration will fail
     // This function does not allocate the variable; it only registers it for output operations
     //  so the user must ensure that the variable is properly registered and allocated beforehand
     // This function must be called before any output operations are performed
@@ -799,6 +858,7 @@ namespace core {
       if (dims < DIMS_SCALAR || dims > DIMS_3D) {
         throw std::runtime_error(std::string("Unsupported dimensions for output variable: ")+name);
       }
+      auto const output_type = std::type_index(typeid(std::remove_cvref_t<T>));
       if (dims == DIMS_SCALAR) {
         if constexpr (!std::is_same_v<T,float> && !std::is_same_v<T,double> && !std::is_same_v<T,int>) {
           throw std::runtime_error(std::string("Unsupported scalar output type: ")+name);
@@ -810,15 +870,29 @@ namespace core {
             throw std::runtime_error(std::string("Scalar output option type mismatch: ")+name);
           }
         });
+      } else {
+        auto const entry = dm.entries.find(name);
+        if (entry == dm.entries.end()) {
+          throw std::runtime_error(std::string("Output DataManager entry not found: ")+name);
+        }
+        std::visit([&](auto const &value) {
+          using EntryType = typename std::remove_cvref_t<decltype(value)>::value_type;
+          if (output_type != std::type_index(typeid(EntryType))) {
+            throw std::runtime_error(std::string("Output DataManager type mismatch: ")+name);
+          }
+          if (value.dims.size() != static_cast<std::size_t>(dims)) {
+            throw std::runtime_error(std::string("Output DataManager dimensions mismatch: ")+name);
+          }
+        },entry->second);
       }
       if (dims == DIMS_COLUMN) add_output_attribute(attributes,{"coordinates",std::string("z")},name);
       if (dims == DIMS_SURFACE) add_output_attribute(attributes,{"coordinates",std::string("y x")},name);
       if (dims == DIMS_3D) add_output_attribute(attributes,{"coordinates",std::string("z y x")},name);
       auto existing = std::find_if(output_vars.begin(),output_vars.end(),[&] (auto const &var) { return var.name == name; });
       if (existing == output_vars.end()) {
-        output_vars.push_back({name,dims,get_type_hash<T>(),{}});
+        output_vars.push_back({name,dims,output_type,{}});
         existing = output_vars.end()-1;
-      } else if (existing->dims != dims || existing->type_hash != get_type_hash<T>()) {
+      } else if (existing->dims != dims || existing->type != output_type) {
         throw std::runtime_error(std::string("Output variable re-registered with different type or dimensions: ")+name);
       }
       for (auto &attribute : attributes) add_output_attribute(existing->attributes,std::move(attribute),name);
@@ -1110,7 +1184,6 @@ namespace core {
     // The function increments the file counter after writing the file to ensure unique file names
     void write_output_file( std::string prefix , bool verbose = true ) {
       using yakl::SimpleBounds;
-      typedef unsigned char uchar; // Define uchar type for unsigned char for output variables of that type
       if (verbose && is_mainproc()) std::cout << "*** Beginning output/restart file ***" << std::endl;
       auto nx          = get_nx();                         // Local number of x grid points
       auto ny          = get_ny();                         // Local number of y grid points
@@ -1174,29 +1247,24 @@ namespace core {
       // Create tracer variables
       for (int tr = 0; tr < num_tracers; tr++) { nc.create_var<float>( tracer_names.at(tr) , dimnames_3d ); }
       // Create user-registered output variables, each according to the specified dimensions and type
-      for (int ivar = 0; ivar < output_vars.size(); ivar++) {
-        auto name = output_vars.at(ivar).name;
-        auto hash = output_vars.at(ivar).type_hash;
-        auto dims = output_vars.at(ivar).dims;
-        if        (dims == DIMS_SCALAR ) {
-          if      (hash == get_type_hash<float >()) { nc.create_var<double>(name,{}); }
-          else if (hash == get_type_hash<double>()) { nc.create_var<double>(name,{}); }
-          else if (hash == get_type_hash<int   >()) { nc.create_var<int   >(name,{}); }
-        } else if (dims == DIMS_COLUMN ) {
-          if      (hash == get_type_hash<float >()) { nc.create_var<double>(name,dimnames_column ); }
-          else if (hash == get_type_hash<double>()) { nc.create_var<double>(name,dimnames_column ); }
-          else if (hash == get_type_hash<int   >()) { nc.create_var<int   >(name,dimnames_column ); }
-          else if (hash == get_type_hash<uchar >()) { nc.create_var<uchar >(name,dimnames_column ); }
-        } else if (dims == DIMS_SURFACE) {
-          if      (hash == get_type_hash<float >()) { nc.create_var<float >(name,dimnames_surface); }
-          else if (hash == get_type_hash<double>()) { nc.create_var<float >(name,dimnames_surface); }
-          else if (hash == get_type_hash<int   >()) { nc.create_var<int   >(name,dimnames_surface); }
-          else if (hash == get_type_hash<uchar >()) { nc.create_var<uchar >(name,dimnames_surface); }
-        } else if (dims == DIMS_3D     ) {
-          if      (hash == get_type_hash<float >()) { nc.create_var<float >(name,dimnames_3d     ); }
-          else if (hash == get_type_hash<double>()) { nc.create_var<float >(name,dimnames_3d     ); }
-          else if (hash == get_type_hash<int   >()) { nc.create_var<int   >(name,dimnames_3d     ); }
-          else if (hash == get_type_hash<uchar >()) { nc.create_var<uchar >(name,dimnames_3d     ); }
+      for (auto const &output_var : output_vars) {
+        if (output_var.dims == DIMS_SCALAR) {
+          if (output_var.type == std::type_index(typeid(float)) ||
+              output_var.type == std::type_index(typeid(double))) {
+            nc.create_var<double>(output_var.name,{});
+          } else if (output_var.type == std::type_index(typeid(int))) {
+            nc.create_var<int>(output_var.name,{});
+          } else {
+            throw std::runtime_error(std::string("Unsupported scalar output type: ")+output_var.name);
+          }
+        } else if (output_var.dims == DIMS_COLUMN) {
+          create_output_data_manager_variable<1>(nc,output_var,dimnames_column);
+        } else if (output_var.dims == DIMS_SURFACE) {
+          create_output_data_manager_variable<2>(nc,output_var,dimnames_surface);
+        } else if (output_var.dims == DIMS_3D) {
+          create_output_data_manager_variable<3>(nc,output_var,dimnames_3d);
+        } else {
+          throw std::runtime_error(std::string("Unsupported dimensions for output variable: ")+output_var.name);
         }
       }
       write_output_attributes(nc,"x"           ,{{"units",std::string("m")}});
@@ -1298,11 +1366,9 @@ namespace core {
         nc.write_data_manager<real,3,float>(dm,tracer_names.at(i),tracer_names.at(i),start_3d);
       }
       // Write user-registered output variables to file according to their specified dimensions and type
-      for (int ivar = 0; ivar < output_vars.size(); ivar++) {
-        auto name = output_vars.at(ivar).name;      // Get variable name
-        auto hash = output_vars.at(ivar).type_hash; // Get variable type hash
-        auto dims = output_vars.at(ivar).dims;      // Get variable dimensions
-        if        (dims == DIMS_SCALAR ) { // Scalar variables are Coupler options and are written from the main process
+      for (auto const &output_var : output_vars) {
+        auto const &name = output_var.name;
+        if (output_var.dims == DIMS_SCALAR) { // Scalar variables are Coupler options and are written from the main process
           nc.begin_indep_data();
           if (is_mainproc()) {
             options.visit_option(name,[&] (auto const &value) {
@@ -1315,26 +1381,18 @@ namespace core {
             });
           }
           nc.end_indep_data();
-        } else if (dims == DIMS_COLUMN ) { // For column variables, write 1D data independently from main process
+        } else if (output_var.dims == DIMS_COLUMN) { // For column variables, write 1D data independently from main process
           nc.begin_indep_data(); // Begin independent data section
           if (is_mainproc()) {
-            // Write the column variable data based on its type
-            if      (hash == get_type_hash<float >()) { nc.write_data_manager<float ,1,double>(dm,name,name); }
-            else if (hash == get_type_hash<double>()) { nc.write_data_manager<double,1,double>(dm,name,name); }
-            else if (hash == get_type_hash<int   >()) { nc.write_data_manager<int   ,1,int   >(dm,name,name); }
-            else if (hash == get_type_hash<uchar >()) { nc.write_data_manager<uchar ,1,uchar >(dm,name,name); }
+            write_output_data_manager_variable<1>(nc,output_var,{});
           }
           nc.end_indep_data(); // End independent data section
-        } else if (dims == DIMS_SURFACE) { // For surface variables, write 2D data from each process
-          if      (hash == get_type_hash<float >()) { nc.write_data_manager<float ,2,float>(dm,name,name,start_surface); }
-          else if (hash == get_type_hash<double>()) { nc.write_data_manager<double,2,float>(dm,name,name,start_surface); }
-          else if (hash == get_type_hash<int   >()) { nc.write_data_manager<int   ,2,int  >(dm,name,name,start_surface); }
-          else if (hash == get_type_hash<uchar >()) { nc.write_data_manager<uchar ,2,uchar>(dm,name,name,start_surface); }
-        } else if (dims == DIMS_3D     ) { // For 3D variables, write 3D data from each process
-          if      (hash == get_type_hash<float >()) { nc.write_data_manager<float ,3,float>(dm,name,name,start_3d); }
-          else if (hash == get_type_hash<double>()) { nc.write_data_manager<double,3,float>(dm,name,name,start_3d); }
-          else if (hash == get_type_hash<int   >()) { nc.write_data_manager<int   ,3,int  >(dm,name,name,start_3d); }
-          else if (hash == get_type_hash<uchar >()) { nc.write_data_manager<uchar ,3,uchar>(dm,name,name,start_3d); }
+        } else if (output_var.dims == DIMS_SURFACE) { // For surface variables, write 2D data from each process
+          write_output_data_manager_variable<2>(nc,output_var,start_surface);
+        } else if (output_var.dims == DIMS_3D) { // For 3D variables, write 3D data from each process
+          write_output_data_manager_variable<3>(nc,output_var,start_3d);
+        } else {
+          throw std::runtime_error(std::string("Unsupported dimensions for output variable: ")+name);
         }
       }
       // Execute the user-registered output functions to write any additional data to the file
@@ -1365,7 +1423,6 @@ namespace core {
     // The function uses parallel I/O to read the file efficiently across MPI processes.
     // The function prints a status message if the current process is the main process.
     void overwrite_with_restart() {
-      typedef unsigned char uchar; // Useful for output variables of type unsigned char
       // Print status message if on main process
       if (is_mainproc())  std::cout << "*** Restarting from file: "
                                     << get_option<std::string>("restart_file") << std::endl;
@@ -1445,31 +1502,34 @@ namespace core {
         }
       }
       // Read user-registered output variables from file according to their specified dimensions and type
-      for (int ivar = 0; ivar < output_vars.size(); ivar++) {
-        auto name = output_vars.at(ivar).name;
-        auto hash = output_vars.at(ivar).type_hash;
-        auto dims = output_vars.at(ivar).dims;
-        if        (dims == DIMS_SCALAR ) {
+      for (auto const &output_var : output_vars) {
+        auto const &name = output_var.name;
+        if (output_var.dims == DIMS_SCALAR) {
           nc.begin_indep_data();
-          if      (hash == get_type_hash<float >()) { double value; nc.read(value,name); set_option<float >(name,value); }
-          else if (hash == get_type_hash<double>()) { double value; nc.read(value,name); set_option<double>(name,value); }
-          else if (hash == get_type_hash<int   >()) { int    value; nc.read(value,name); set_option<int   >(name,value); }
+          if (output_var.type == std::type_index(typeid(float))) {
+            double value;
+            nc.read(value,name);
+            set_option<float>(name,value);
+          } else if (output_var.type == std::type_index(typeid(double))) {
+            double value;
+            nc.read(value,name);
+            set_option<double>(name,value);
+          } else if (output_var.type == std::type_index(typeid(int))) {
+            int value;
+            nc.read(value,name);
+            set_option<int>(name,value);
+          } else {
+            throw std::runtime_error(std::string("Unsupported scalar output type: ")+name);
+          }
           nc.end_indep_data();
-        } else if (dims == DIMS_COLUMN ) {
-          if      (hash == get_type_hash<float >()) { read_real64(dm.get<float ,1>(name),name,start_column); }
-          else if (hash == get_type_hash<double>()) { read_real64(dm.get<double,1>(name),name,start_column); }
-          else if (hash == get_type_hash<int   >()) { nc.read_all(dm.get<int   ,1>(name),name,start_column); }
-          else if (hash == get_type_hash<uchar >()) { nc.read_all(dm.get<uchar ,1>(name),name,start_column); }
-        } else if (dims == DIMS_SURFACE) {
-          if      (hash == get_type_hash<float >()) { nc.read_all(dm.get<float ,2>(name),name,start_surface); }
-          else if (hash == get_type_hash<double>()) { read_real32(dm.get<double,2>(name),name,start_surface); }
-          else if (hash == get_type_hash<int   >()) { nc.read_all(dm.get<int   ,2>(name),name,start_surface); }
-          else if (hash == get_type_hash<uchar >()) { nc.read_all(dm.get<uchar ,2>(name),name,start_surface); }
-        } else if (dims == DIMS_3D     ) {
-          if      (hash == get_type_hash<float >()) { nc.read_all(dm.get<float ,3>(name),name,start_3d); }
-          else if (hash == get_type_hash<double>()) { read_real32(dm.get<double,3>(name),name,start_3d); }
-          else if (hash == get_type_hash<int   >()) { nc.read_all(dm.get<int   ,3>(name),name,start_3d); }
-          else if (hash == get_type_hash<uchar >()) { nc.read_all(dm.get<uchar ,3>(name),name,start_3d); }
+        } else if (output_var.dims == DIMS_COLUMN) {
+          read_output_data_manager_variable<1>(nc,output_var,start_column);
+        } else if (output_var.dims == DIMS_SURFACE) {
+          read_output_data_manager_variable<2>(nc,output_var,start_surface);
+        } else if (output_var.dims == DIMS_3D) {
+          read_output_data_manager_variable<3>(nc,output_var,start_3d);
+        } else {
+          throw std::runtime_error(std::string("Unsupported dimensions for output variable: ")+name);
         }
       }
       // Execute the user-registered restart read functions to read any additional data from the file

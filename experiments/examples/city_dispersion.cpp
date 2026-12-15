@@ -136,12 +136,12 @@ int main(int argc, char** argv) {
         {
           using yakl::SimpleBounds;
           auto smoke = coupler.get_data_manager_readwrite().get<real      ,3>("smoke");
-          auto imm   = coupler.get_data_manager_readonly() .get<real const,3>("immersed_proportion");
+          auto imm   = coupler.get_data_manager_readonly() .get<core::ImmersedMaskType1 const,3>("immersed_mask");
           auto nx = coupler.get_nx();
           auto ny = coupler.get_ny();
           auto nz = coupler.get_nz();
           yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<2>(ny,nx) , KOKKOS_LAMBDA (int j, int i) {
-            if (imm(0,j,i) == 0) smoke(0,j,i) += dt*1.0e-4/sim_time;
+            if (core::ImmersedMask1{imm(0,j,i)}.none()) smoke(0,j,i) += dt*1.0e-4/sim_time;
           });
         }
         coupler.run_module( [&] (Coupler &c) { uniform_pg_wind_forcing_height(c,dt,hr,ur,vr,tr); } , "pg_forcing"     );

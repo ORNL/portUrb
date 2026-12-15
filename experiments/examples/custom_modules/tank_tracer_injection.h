@@ -42,9 +42,8 @@ namespace custom_modules {
         auto dy             = c.get_dy();
         auto i_beg          = c.get_i_beg();
         auto j_beg          = c.get_j_beg();
-        auto imm_th         = c.get_option<real>("immersed_threshold",0.5);
         auto &dm            = c.get_data_manager_readonly();
-        auto immersed_prop  = dm.get<real const,3>("immersed_proportion");
+        auto immersed_mask  = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
         auto hy_dens_edges  = dm.get<real const,1>("hy_dens_edges"      );
         auto hy_theta_edges = dm.get<real const,1>("hy_theta_edges"     );
         int constexpr idR   = Dycore::idR;
@@ -58,7 +57,7 @@ namespace custom_modules {
           real y = (j_beg+j+0.5)*dy;
           real r = std::sqrt((x-x0)*(x-x0) + (y-y0)*(y-y0));
             if (r <= std::max(wvel_radius,tracer_radius) &&
-              immersed_prop(0,j,i) <= imm_th) {
+              core::ImmersedMask1{immersed_mask(0,j,i)}.none()) {
             real wvel_shape   = 1; // std::max( 0. , 1.-(r/wvel_radius)*(r/wvel_radius) );
             real tracer_shape = 1; // std::max( 0. , 1.-(r/tracer_radius)*(r/tracer_radius) );
             real w_in         = wvel*wvel_shape;

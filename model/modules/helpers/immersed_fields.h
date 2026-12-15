@@ -4,7 +4,8 @@
 
 namespace modules {
 
-  inline void populate_immersed_boundary_halos(core::Coupler const &coupler, real3d const &halos,
+  template <class Array>
+  inline void populate_immersed_boundary_halos(core::Coupler const &coupler, Array const &halos,
                                                 int hs, bool frictioned_walls_only = false) {
     using yakl::SimpleBounds;
     auto const nx = coupler.get_nx();
@@ -77,6 +78,33 @@ namespace modules {
       } else {
         halos(hs+nz+kk,j,i) = wall_z2 || y_wall || x_wall ? 1 : 0;
       }
+    });
+  }
+
+  inline void register_immersed_fraction_output(core::Coupler &coupler) {
+    coupler.register_write_output_module([](core::Coupler &coupler, core::FileIO &nc) {
+      auto const &dm = coupler.get_data_manager_readonly();
+      auto const mask = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
+      int const nz = coupler.get_nz();
+      int const ny = coupler.get_ny();
+      int const nx = coupler.get_nx();
+      float3d fraction("immersed_fraction",nz,ny,nx);
+
+      yakl::parallel_for(YAKL_AUTO_LABEL(),yakl::SimpleBounds<3>(nz,ny,nx),
+                         KOKKOS_LAMBDA(int k,int j,int i) {
+        core::ImmersedMask1 const bits(mask(k,j,i));
+        fraction(k,j,i) = bits.fraction<float>();
+      });
+
+      nc.redef();
+      if (!nc.var_exists("immersed_fraction")) {
+        nc.create_var<float>("immersed_fraction",{"z","y","x"});
+        nc.writeVariableAttribute(std::string("1"),"immersed_fraction","units");
+      }
+      nc.enddef();
+      std::vector<MPI_Offset> start = {0,static_cast<MPI_Offset>(coupler.get_j_beg()),
+                                         static_cast<MPI_Offset>(coupler.get_i_beg())};
+      nc.write_all(fraction,"immersed_fraction",start);
     });
   }
 

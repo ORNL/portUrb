@@ -29,23 +29,25 @@ namespace modules {
       bool const periodic_z1 = bc_z1 == "periodic";
       bool const periodic_z2 = bc_z2 == "periodic";
       auto &dm = coupler.get_data_manager_readwrite();
-      dm.register_and_allocate<real>("surface_flux_immersed_proportion_halos",
-                                     {nz+2*hs,ny+2*hs,nx+2*hs});
+      dm.register_and_allocate<core::ImmersedMaskType1>("surface_flux_immersed_mask_halos",
+                                                        {nz+2*hs,ny+2*hs,nx+2*hs});
       dm.register_and_allocate<real>("surface_flux_immersed_roughness_halos",
                                      {nz+2*hs,ny+2*hs,nx+2*hs});
-      auto const proportion = dm.get<real const,3>("immersed_proportion");
+      auto const immersed_mask = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
       auto const roughness = dm.get<real const,3>("immersed_roughness");
-      auto proportion_halos = dm.get<real,3>("surface_flux_immersed_proportion_halos");
+      auto immersed_mask_halos = dm.get<core::ImmersedMaskType1,3>("surface_flux_immersed_mask_halos");
       auto roughness_halos = dm.get<real,3>("surface_flux_immersed_roughness_halos");
       yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny,nx),KOKKOS_LAMBDA(int k,int j,int i) {
-        proportion_halos(hs+k,hs+j,hs+i) = proportion(k,j,i);
+        immersed_mask_halos(hs+k,hs+j,hs+i) = immersed_mask(k,j,i);
         roughness_halos(hs+k,hs+j,hs+i) = roughness(k,j,i);
       });
-      core::MultiField<real,3> fields;
-      fields.add_field(proportion_halos);
-      fields.add_field(roughness_halos);
-      coupler.halo_exchange(fields,hs);
-      populate_immersed_boundary_halos(coupler,proportion_halos,hs,true);
+      core::MultiField<core::ImmersedMaskType1,3> mask_fields;
+      mask_fields.add_field(immersed_mask_halos);
+      coupler.halo_exchange(mask_fields,hs);
+      core::MultiField<real,3> roughness_fields;
+      roughness_fields.add_field(roughness_halos);
+      coupler.halo_exchange(roughness_fields,hs);
+      populate_immersed_boundary_halos(coupler,immersed_mask_halos,hs,true);
 
       if (periodic_z1) {
         yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(hs,ny,nx),KOKKOS_LAMBDA(int kk,int j,int i) {
@@ -189,7 +191,7 @@ namespace modules {
       auto grav        = coupler.get_option<real>("grav");
       auto idTKE       = coupler.get_option<int >("surface_flux_idTKE");
       auto &dm         = coupler.get_data_manager_readwrite(); // Get reference to the data manager (read/write)
-      auto imm_prop = dm.get<real const,3>("surface_flux_immersed_proportion_halos");
+      auto imm_mask = dm.get<core::ImmersedMaskType1 const,3>("surface_flux_immersed_mask_halos");
       auto imm_rough = dm.get<real const,3>("surface_flux_immersed_roughness_halos");
       auto imm_theta   = dm.get<real const,3>("surface_flux_imm_theta"   );
       auto sfc_ustar   = dm.get<real      ,2>("surface_flux_sfc_ustar");
@@ -203,7 +205,6 @@ namespace modules {
       auto sfc_wpthp   = coupler.get_option<real>("surface_flux_sfc_wpthetap"         ,0     );
       auto presc_ustar = coupler.get_option<bool>("surface_flux_use_fixed_ustar"      ,false );
       auto ustar_val   = coupler.get_option<real>("surface_flux_fixed_ustar"          ,0.01  );
-      auto imm_th      = coupler.get_option<real>("immersed_threshold"                ,0.5   );
       real4d state("state",num_state,nz,ny,nx);
       real4d tracers;
       if (num_tracers > 0) tracers = real4d("tracers",num_tracers,nz,ny,nx);
@@ -232,13 +233,13 @@ namespace modules {
         tend_w  (k,j,i) = 0;
         tend_th (k,j,i) = 0;
         tend_tke(k,j,i) = 0;
-        if (imm_prop(hs+k,hs+j,hs+i) > imm_th) return;
+        if (core::ImmersedMask1{imm_mask(hs+k,hs+j,hs+i)}.all()) return;
 
         // West neighbor
         int const indk = hs+k;
         int const indj = hs+j;
         int const indi = hs+i-1;
-        if (imm_prop(indk,indj,indi) > imm_th) {
+        if (core::ImmersedMask1{imm_mask(indk,indj,indi)}.all()) {
           // Compute roughness length, log of height ratio, drag coefficient, immersed temperature,
           //   and adjacent transverse velocity magnitude
           real const v      = state(idV,k,j,i);
@@ -260,13 +261,13 @@ namespace modules {
       });
 
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-        if (imm_prop(hs+k,hs+j,hs+i) > imm_th) return;
+        if (core::ImmersedMask1{imm_mask(hs+k,hs+j,hs+i)}.all()) return;
 
         // East neighbor
         int const indk = hs+k;
         int const indj = hs+j;
         int const indi = hs+i+1;
-        if (imm_prop(indk,indj,indi) > imm_th) {
+        if (core::ImmersedMask1{imm_mask(indk,indj,indi)}.all()) {
           // Compute roughness length, log of height ratio, drag coefficient, immersed temperature,
           //   and adjacent transverse velocity magnitude
           real const v      = state(idV,k,j,i);
@@ -288,13 +289,13 @@ namespace modules {
       });
 
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-        if (imm_prop(hs+k,hs+j,hs+i) > imm_th) return;
+        if (core::ImmersedMask1{imm_mask(hs+k,hs+j,hs+i)}.all()) return;
 
         // South neighbor
         int const indk = hs+k;
         int const indj = hs+j-1;
         int const indi = hs+i;
-        if (imm_prop(indk,indj,indi) > imm_th) {
+        if (core::ImmersedMask1{imm_mask(indk,indj,indi)}.all()) {
           // Compute roughness length, log of height ratio, drag coefficient, immersed temperature,
           //   and adjacent transverse velocity magnitude
           real const u      = state(idU,k,j,i);
@@ -316,13 +317,13 @@ namespace modules {
       });
 
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-        if (imm_prop(hs+k,hs+j,hs+i) > imm_th) return;
+        if (core::ImmersedMask1{imm_mask(hs+k,hs+j,hs+i)}.all()) return;
 
         // North neighbor
         int const indk = hs+k;
         int const indj = hs+j+1;
         int const indi = hs+i;
-        if (imm_prop(indk,indj,indi) > imm_th) {
+        if (core::ImmersedMask1{imm_mask(indk,indj,indi)}.all()) {
           // Compute roughness length, log of height ratio, drag coefficient, immersed temperature,
           //   and adjacent transverse velocity magnitude
           real const u      = state(idU,k,j,i);
@@ -344,13 +345,13 @@ namespace modules {
       });
 
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-        if (imm_prop(hs+k,hs+j,hs+i) > imm_th) return;
+        if (core::ImmersedMask1{imm_mask(hs+k,hs+j,hs+i)}.all()) return;
 
         // Bottom neighbor
         int const indk = hs+k-1;
         int const indj = hs+j;
         int const indi = hs+i;
-        if (imm_prop(indk,indj,indi) > imm_th) {
+        if (core::ImmersedMask1{imm_mask(indk,indj,indi)}.all()) {
           // Compute roughness length, log of height ratio, drag coefficient, immersed temperature,
           //   and adjacent transverse velocity magnitude
           real const u   = state(idU,k,j,i);
@@ -379,13 +380,13 @@ namespace modules {
       });
 
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-        if (imm_prop(hs+k,hs+j,hs+i) > imm_th) return;
+        if (core::ImmersedMask1{imm_mask(hs+k,hs+j,hs+i)}.all()) return;
 
         // Top neighbor
         int const indk = hs+k+1;
         int const indj = hs+j;
         int const indi = hs+i;
-        if (imm_prop(indk,indj,indi) > imm_th) {
+        if (core::ImmersedMask1{imm_mask(indk,indj,indi)}.all()) {
           // Compute roughness length, log of height ratio, drag coefficient, immersed temperature,
           //   and adjacent transverse velocity magnitude
           real const u      = state(idU,k,j,i);

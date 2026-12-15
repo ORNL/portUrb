@@ -29,8 +29,8 @@ namespace custom_modules {
       check_interval(name + " range", global_min, global_max, lower, upper);
     }
 
-    void check_immersed_proportion_range(real lower, real upper) {
-      auto const immersed = dm.get<real const,3>("immersed_proportion");
+    void check_immersed_mask_range(real lower, real upper) {
+      auto const immersed = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
       auto const roughness = dm.get<real const,3>("immersed_roughness");
       bool const physical_shape = immersed.extent(0) == coupler.get_nz() &&
                                   immersed.extent(1) == coupler.get_ny() &&
@@ -45,10 +45,10 @@ namespace custom_modules {
           std::cerr << test_name << ": immersed fields must use local physical extents" << std::endl;
         }
       }
-      auto const field = dm.get<real const,3>("immersed_proportion");
+      auto const field = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
       auto const global_min = comm.all_reduce(yakl::intrinsics::minval(field), MPI_MIN);
       auto const global_max = comm.all_reduce(yakl::intrinsics::maxval(field), MPI_MAX);
-      check_interval("immersed_proportion range", global_min, global_max, lower, upper);
+      check_interval("immersed_mask range", global_min, global_max, lower, upper);
     }
 
     void check_field_range_if_present(std::string const & name, real lower, real upper) {
@@ -62,11 +62,12 @@ namespace custom_modules {
       check_scalar(name + " mean", global_sum / global_count, lower, upper);
     }
 
-    void check_immersed_proportion_mean(real lower, real upper) {
-      auto const field = dm.get<real const,3>("immersed_proportion");
+    void check_immersed_mask_mean(real lower, real upper) {
+      auto const field = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
       auto const global_sum = comm.all_reduce(yakl::intrinsics::sum(field), MPI_SUM);
       auto const global_count = comm.all_reduce(field.size(), MPI_SUM);
-      check_scalar("immersed_proportion mean", global_sum / global_count, lower, upper);
+      real const global_mean = static_cast<real>(global_sum) / static_cast<real>(global_count);
+      check_scalar("immersed_mask mean", global_mean, lower, upper);
     }
 
     void check_volume_weighted_mean(std::string const & name, real lower, real upper) {
@@ -90,10 +91,10 @@ namespace custom_modules {
       check_scalar(name + " maximum", global_max, lower, upper);
     }
 
-    void check_immersed_proportion_max(real lower, real upper) {
-      auto const field = dm.get<real const,3>("immersed_proportion");
+    void check_immersed_mask_max(real lower, real upper) {
+      auto const field = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
       auto const global_max = comm.all_reduce(yakl::intrinsics::maxval(field), MPI_MAX);
-      check_scalar("immersed_proportion maximum", global_max, lower, upper);
+      check_scalar("immersed_mask maximum", global_max, lower, upper);
     }
 
     void check_velocity_magnitude(real upper) {
@@ -195,7 +196,7 @@ namespace custom_modules {
     check.check_volume_weighted_mean("wvel", -mean_w_max, mean_w_max);
     check.check_field_max("TKE", tke_activity_min, 5);
     check.check_field_range_if_present("water_vapor", 0, 1.e-14);
-    check.check_immersed_proportion_range(0, 0);
+    check.check_immersed_mask_range(0, 0);
     check.finish();
   }
 
@@ -222,9 +223,9 @@ namespace custom_modules {
     check.check_volume_weighted_mean("wvel", -0.5, 0.5);
     check.check_field_max("TKE", 0.01, 50);
     check.check_field_range_if_present("water_vapor", 0, 1.e-14);
-    check.check_immersed_proportion_range(0, 1);
-    check.check_immersed_proportion_mean(0.005, 0.25);
-    check.check_immersed_proportion_max(0.99, 1);
+    check.check_immersed_mask_range(0, 1);
+    check.check_immersed_mask_mean(0.005, 0.25);
+    check.check_immersed_mask_max(0.99, 1);
     check.finish();
   }
 
@@ -237,7 +238,7 @@ namespace custom_modules {
     check.check_max_ratio("water_vapor", "density_dry", 0.05);
     check.check_max_ratio("cloud_liquid", "density_dry", 0.05);
     check.check_max_ratio("precip_liquid", "density_dry", 0.05);
-    check.check_immersed_proportion_range(0, 0);
+    check.check_immersed_mask_range(0, 0);
     check.finish();
   }
 
@@ -253,7 +254,7 @@ namespace custom_modules {
     check.check_field_range_if_present("micro_rainnc", 0, std::numeric_limits<real>::max());
     check.check_field_range_if_present("micro_snownc", 0, std::numeric_limits<real>::max());
     check.check_field_range_if_present("micro_graupelnc", 0, std::numeric_limits<real>::max());
-    check.check_immersed_proportion_range(0, 0);
+    check.check_immersed_mask_range(0, 0);
     check.finish();
   }
 
@@ -265,7 +266,7 @@ namespace custom_modules {
     check.check_volume_weighted_mean("wvel", -0.5, 0.5);
     check.check_field_max("TKE", 0.01, 20);
     check.check_field_range_if_present("water_vapor", 0, 1.e-14);
-    check.check_immersed_proportion_range(0, 0);
+    check.check_immersed_mask_range(0, 0);
     check.finish();
   }
 
@@ -278,7 +279,7 @@ namespace custom_modules {
     check.check_volume_weighted_mean("wvel", -0.5, 0.5);
     check.check_field_max("TKE", turbine_active ? 0.01 : 1.e-6, 25);
     check.check_field_range_if_present("water_vapor", 0, 1.e-14);
-    check.check_immersed_proportion_range(0, 0);
+    check.check_immersed_mask_range(0, 0);
     check.finish();
   }
 

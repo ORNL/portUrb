@@ -552,15 +552,14 @@ namespace modules {
       auto nx              = coupler.get_nx();                             // Number of cells in x-direction (excluding halos)
       auto ny              = coupler.get_ny();                             // Number of cells in y-direction (excluding halos)
       auto nz              = coupler.get_nz();                             // Number of cells in z-direction (excluding halos)
-      auto immersed_thresh = coupler.get_option<real>("immersed_threshold",0.5); // Threshold for immersed cells
       auto &dm             = coupler.get_data_manager_readonly();          // Get data manager for read-only access
       auto hy_dens_cells   = dm.get<real const,1>("hy_dens_cells" );       // Hydrostatic density
       auto hy_theta_cells  = dm.get<real const,1>("hy_theta_cells");       // Hydrostatic potential temperature
-      auto immersed_prop   = dm.get<real const,3>("dycore_immersed_proportion_halos"); // Immersed Proportion (with halos)
+      auto immersed_mask   = dm.get<core::ImmersedMaskType1 const,3>("dycore_immersed_mask_halos");
       auto tracer_positive = dm.get<bool const,1>("tracer_positive");      // Whether each tracer is positive definite
 
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-        real mult = immersed_prop(hs+k,hs+j,hs+i) > immersed_thresh ? 1 : 0;
+        real mult = core::ImmersedMask1{immersed_mask(hs+k,hs+j,hs+i)}.all() ? 1 : 0;
         // TODO: Find a way to calculate drag in here
         // Density
         {
@@ -672,7 +671,7 @@ namespace modules {
       auto gamma             = coupler.get_option<real>("gamma_d");    // cp_dry / cv_dry (about 1.4)
       auto latitude          = coupler.get_option<real>("latitude",0); // For coriolis
       auto &dm               = coupler.get_data_manager_readonly();    // Grab read-only data manager
-      auto immersed_prop     = dm.get<real const,3>("dycore_immersed_proportion_halos"); // Immersed Proportion
+      auto immersed_mask     = dm.get<core::ImmersedMaskType1 const,3>("dycore_immersed_mask_halos");
       auto immersed_dist     = dm.get<real const,3>("dycore_immersed_distance"); // Distance to the nearest immersed cell
       auto hy_dens_cells     = dm.get<real const,1>("hy_dens_cells"        ); // Hydrostatic density in cells with halos
       auto hy_theta_cells    = dm.get<real const,1>("hy_theta_cells"       ); // Hydrostatic potential temperature in cells with halos
@@ -685,8 +684,6 @@ namespace modules {
       real r_dx = 1./dx; // reciprocal of grid spacing
       real r_dy = 1./dy; // reciprocal of grid spacing
       real fcor = 2*7.2921e-5*std::sin(latitude/180*M_PI);  // For coriolis: 2*Omega*sin(latitude)
-
-      auto imm_th = coupler.get_option<real>("immersed_threshold",0.5);
 
       FLOC cs = coupler.get_option<real>("dycore_cs",350);  // Speed of sound
 
@@ -770,7 +767,7 @@ namespace modules {
         SArray<FLOC,ord> s;        // Stencil values
         
         // Load the stencils for cell immersion and pressure with the cell to the left of the edge as the center cell
-        for (int ii = 0; ii < ord; ii++) { immersed(ii) = immersed_prop (hs+k,hs+j,i+ii) > imm_th; }
+        for (int ii = 0; ii < ord; ii++) { immersed(ii) = core::ImmersedMask1{immersed_mask (hs+k,hs+j,i+ii)}.all(); }
         for (int ii = 0; ii < ord; ii++) { s       (ii) = fields_loc(idP,hs+k,hs+j,i+ii); }
         // Upon encountering an immersed boundary, set zero derivative boundary conditions from there out in that direction
         modify_stencil_immersed_der0( s , immersed );
@@ -789,7 +786,7 @@ namespace modules {
         else                                                               { ru_L = TransformMatrices::sampR(s); }
 
         // Load the stencils for cell immersion and pressure with the cell to the right of the edge as the center cell
-        for (int ii = 0; ii < ord; ii++) { immersed(ii) = immersed_prop (hs+k,hs+j,i+ii+1) > imm_th; }
+        for (int ii = 0; ii < ord; ii++) { immersed(ii) = core::ImmersedMask1{immersed_mask (hs+k,hs+j,i+ii+1)}.all(); }
         for (int ii = 0; ii < ord; ii++) { s       (ii) = fields_loc(idP,hs+k,hs+j,i+ii+1); }
         // Upon encountering an immersed boundary, set zero derivative boundary conditions from there out in that direction
         modify_stencil_immersed_der0( s , immersed );
@@ -806,8 +803,8 @@ namespace modules {
           Limiter::value_based(s,ru_R,dummy,immersed(hsm1-1),immersed(hsm1+1));
         }
         else                                                               { ru_R = TransformMatrices::sampL(s);      }
-        bool immersed_L = immersed_prop(hs+k,hs+j,hs+i-1) > imm_th;
-        bool immersed_R = immersed_prop(hs+k,hs+j,hs+i  ) > imm_th;
+        bool immersed_L = core::ImmersedMask1{immersed_mask(hs+k,hs+j,hs+i-1)}.all();
+        bool immersed_R = core::ImmersedMask1{immersed_mask(hs+k,hs+j,hs+i  )}.all();
         if (immersed_L || immersed_R) {
           ru_L = 0;
           ru_R = 0;
@@ -828,7 +825,7 @@ namespace modules {
         SArray<FLOC,ord> s;         // Stencil values
 
         // Load the stencils for cell immersion and pressure with the cell left of the edge as the center cell
-        for (int jj = 0; jj < ord; jj++) { immersed(jj) = immersed_prop (hs+k,j+jj,hs+i) > imm_th; }
+        for (int jj = 0; jj < ord; jj++) { immersed(jj) = core::ImmersedMask1{immersed_mask (hs+k,j+jj,hs+i)}.all(); }
         for (int jj = 0; jj < ord; jj++) { s       (jj) = fields_loc(idP,hs+k,j+jj,hs+i); }
         // Upon encountering an immersed boundary, set zero derivative boundary conditions from there out in that direction
         modify_stencil_immersed_der0( s , immersed );
@@ -849,7 +846,7 @@ namespace modules {
         if (wall_y2 && py == nproc_y-1 && j == ny) rv_L = 0; // Impose wall boundary condition
 
         // Load the stencils for cell immersion and pressure with the cell right of the edge as the center cell
-        for (int jj = 0; jj < ord; jj++) { immersed(jj) = immersed_prop (hs+k,j+jj+1,hs+i) > imm_th; }
+        for (int jj = 0; jj < ord; jj++) { immersed(jj) = core::ImmersedMask1{immersed_mask (hs+k,j+jj+1,hs+i)}.all(); }
         for (int jj = 0; jj < ord; jj++) { s       (jj) = fields_loc(idP,hs+k,j+jj+1,hs+i); }
         // Upon encountering an immersed boundary, set zero derivative boundary conditions from there out in that direction
         modify_stencil_immersed_der0( s , immersed );
@@ -866,8 +863,8 @@ namespace modules {
           Limiter::value_based(s,rv_R,dummy,immersed(hsm1-1),immersed(hsm1+1));
         }
         else                                                               { rv_R = TransformMatrices::sampL(s);      }
-        bool immersed_L = immersed_prop(hs+k,hs+j-1,hs+i) > imm_th;
-        bool immersed_R = immersed_prop(hs+k,hs+j  ,hs+i) > imm_th;
+        bool immersed_L = core::ImmersedMask1{immersed_mask(hs+k,hs+j-1,hs+i)}.all();
+        bool immersed_R = core::ImmersedMask1{immersed_mask(hs+k,hs+j  ,hs+i)}.all();
         if (immersed_L || immersed_R) {
           rv_L = 0;
           rv_R = 0;
@@ -890,7 +887,7 @@ namespace modules {
         SArray<FLOC,ord> rho_pert;  // Density perturbation stencil used to construct momentum
 
         // Load the stencils for cell immersion and pressure with the cell left of the edge as the center cell
-        for (int kk = 0; kk < ord; kk++) { immersed(kk) = immersed_prop (k+kk,hs+j,hs+i) > imm_th; }
+        for (int kk = 0; kk < ord; kk++) { immersed(kk) = core::ImmersedMask1{immersed_mask (k+kk,hs+j,hs+i)}.all(); }
         for (int kk = 0; kk < ord; kk++) { s       (kk) = fields_loc(idP,k+kk,hs+j,hs+i); }
         // Upon encountering an immersed boundary, set zero derivative boundary conditions from there out in that direction
         modify_stencil_immersed_der0( s , immersed );
@@ -920,7 +917,7 @@ namespace modules {
         if (wall_z2 && k == nz) rw_L = 0; // Impose wall boundary condition
 
         // Load the stencils for cell immersion and pressure with the cell right of the edge as the center cell
-        for (int kk = 0; kk < ord; kk++) { immersed(kk) = immersed_prop (k+kk+1,hs+j,hs+i) > imm_th; }
+        for (int kk = 0; kk < ord; kk++) { immersed(kk) = core::ImmersedMask1{immersed_mask (k+kk+1,hs+j,hs+i)}.all(); }
         for (int kk = 0; kk < ord; kk++) { s       (kk) = fields_loc(idP,k+kk+1,hs+j,hs+i); }
         // Upon encountering an immersed boundary, set zero derivative boundary conditions from there out in that direction
         modify_stencil_immersed_der0( s , immersed );
@@ -947,8 +944,8 @@ namespace modules {
         }
         else                                                               { rw_R = TransformMatrices::sampL(s);      }
         rw_R /= metjac_edges(1+k,0); // Divide by metric jacobian at this edge to transform to physical space
-        bool immersed_L = immersed_prop(hs+k-1,hs+j,hs+i) > imm_th;
-        bool immersed_R = immersed_prop(hs+k  ,hs+j,hs+i) > imm_th;
+        bool immersed_L = core::ImmersedMask1{immersed_mask(hs+k-1,hs+j,hs+i)}.all();
+        bool immersed_R = core::ImmersedMask1{immersed_mask(hs+k  ,hs+j,hs+i)}.all();
         if (immersed_L || immersed_R) {
           rw_L = 0;
           rw_R = 0;
@@ -982,10 +979,10 @@ namespace modules {
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx+1) , KOKKOS_LAMBDA (int k, int j, int i) {
         SArray<bool,ord> immersed; // Whether a stencil cell is immersed
         FLOC ru = ru_x(k,j,i);        // Acoustically upwinded momentum in x-direction
-        if (immersed_prop(hs+k,hs+j,hs+i-1) > imm_th || immersed_prop(hs+k,hs+j,hs+i) > imm_th) ru = 0;
+        if (core::ImmersedMask1{immersed_mask(hs+k,hs+j,hs+i-1)}.all() || core::ImmersedMask1{immersed_mask(hs+k,hs+j,hs+i)}.all()) ru = 0;
         int ind = ru > 0 ? 0 : 1;     // Determine index offset based on flow direction
         // Load the cell immersersion stencil based on upwind offset
-        for (int ii = 0; ii < ord; ii++) { immersed(ii) = immersed_prop(hs+k,hs+j,i+ii+ind) > imm_th; }
+        for (int ii = 0; ii < ord; ii++) { immersed(ii) = core::ImmersedMask1{immersed_mask(hs+k,hs+j,i+ii+ind)}.all(); }
         for (int l=1; l < num_fields; l++) { // Loop over all advected fields except density
           // Gather the stencil values based on upwind offset
           SArray<FLOC,ord> s;
@@ -1011,10 +1008,10 @@ namespace modules {
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny+1,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
         SArray<bool,ord> immersed; // Whether a stencil cell is immersed
         FLOC rv = rv_y(k,j,i);        // Acoustically upwinded momentum in y-direction
-        if (immersed_prop(hs+k,hs+j-1,hs+i) > imm_th || immersed_prop(hs+k,hs+j,hs+i) > imm_th) rv = 0;
+        if (core::ImmersedMask1{immersed_mask(hs+k,hs+j-1,hs+i)}.all() || core::ImmersedMask1{immersed_mask(hs+k,hs+j,hs+i)}.all()) rv = 0;
         int ind = rv > 0 ? 0 : 1;     // Determine index offset based on flow direction
         // Load the cell immersion stencil based on upwind offset
-        for (int jj = 0; jj < ord; jj++) { immersed(jj) = immersed_prop(hs+k,j+jj+ind,hs+i) > imm_th; }
+        for (int jj = 0; jj < ord; jj++) { immersed(jj) = core::ImmersedMask1{immersed_mask(hs+k,j+jj+ind,hs+i)}.all(); }
         for (int l=1; l < num_fields; l++) { // Loop over all advected fields except density
           // Gather the stencil values based on upwind offset
           SArray<FLOC,ord> s;
@@ -1040,10 +1037,10 @@ namespace modules {
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz+1,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
         SArray<bool,ord> immersed; // Whether a stencil cell is immersed
         FLOC rw = rw_z(k,j,i);        // Acoustically upwinded momentum in z-direction
-        if (immersed_prop(hs+k-1,hs+j,hs+i) > imm_th || immersed_prop(hs+k,hs+j,hs+i) > imm_th) rw = 0;
+        if (core::ImmersedMask1{immersed_mask(hs+k-1,hs+j,hs+i)}.all() || core::ImmersedMask1{immersed_mask(hs+k,hs+j,hs+i)}.all()) rw = 0;
         int ind = rw > 0 ? 0 : 1;     // Determine index offset based on flow direction
         // Load the cell immersion stencil based on upwind offset
-        for (int kk = 0; kk < ord; kk++) { immersed(kk) = immersed_prop(k+kk+ind,hs+j,hs+i) > imm_th; }
+        for (int kk = 0; kk < ord; kk++) { immersed(kk) = core::ImmersedMask1{immersed_mask(k+kk+ind,hs+j,hs+i)}.all(); }
         for (int l=1; l < num_fields; l++) { // Loop over all advected fields except density
           // Gather the stencil values based on upwind offset
           SArray<FLOC,ord> s;
@@ -1518,32 +1515,30 @@ namespace modules {
 
 
 
-    // Refresh the dycore immersed-proportion field from the coupler and populate all halo cells.
-    void create_immersed_proportion_halos(core::Coupler &coupler) const {
+    // Refresh the dycore immersed-mask field from the coupler and populate all halo cells.
+    void create_immersed_mask_halos(core::Coupler &coupler) const {
       using yakl::SimpleBounds;
       auto nz     = coupler.get_nz();
       auto ny     = coupler.get_ny();
       auto nx     = coupler.get_nx();
       auto &dm    = coupler.get_data_manager_readwrite();
-      auto immersed_thresh = coupler.get_option<real>("immersed_threshold",0.5);
 
-      if (! dm.entry_exists("dycore_immersed_proportion_halos")) {
-        dm.register_and_allocate<real>("dycore_immersed_proportion_halos",{nz+2*hs,ny+2*hs,nx+2*hs});
+      if (! dm.entry_exists("dycore_immersed_mask_halos")) {
+        dm.register_and_allocate<core::ImmersedMaskType1>("dycore_immersed_mask_halos",{nz+2*hs,ny+2*hs,nx+2*hs});
       }
 
-      auto immersed_prop       = dm.get<real const,3>("immersed_proportion");
-      auto immersed_prop_halos = dm.get<real,3>("dycore_immersed_proportion_halos");
+      auto immersed_mask       = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
+      auto immersed_mask_halos = dm.get<core::ImmersedMaskType1,3>("dycore_immersed_mask_halos");
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) ,
                                               KOKKOS_LAMBDA (int k, int j, int i) {
-        immersed_prop_halos(hs+k,hs+j,hs+i) =
-        immersed_prop(k,j,i) > immersed_thresh ? 1 : 0;
+        immersed_mask_halos(hs+k,hs+j,hs+i) = immersed_mask(k,j,i);
       });
 
       // Exchanging x before y propagates the physical-domain values into the horizontal corner halos.
-      core::MultiField<real,3> fields_halos;
-      fields_halos.add_field( immersed_prop_halos );
+      core::MultiField<core::ImmersedMaskType1,3> fields_halos;
+      fields_halos.add_field( immersed_mask_halos );
       coupler.halo_exchange( fields_halos , hs );
-      modules::populate_immersed_boundary_halos(coupler,immersed_prop_halos,hs);
+      modules::populate_immersed_boundary_halos(coupler,immersed_mask_halos,hs);
 
       // Compute the Chebyshev distance to the nearest immersed cell within 12 cells.
       if (! dm.entry_exists("dycore_immersed_distance")) {
@@ -1551,9 +1546,9 @@ namespace modules {
         coupler.register_output_variable<real>("dycore_immersed_distance",core::Coupler::DIMS_3D);
       }
       int constexpr hsnew = 12;
-      auto immersed_prop_copy = immersed_prop.createDeviceCopy();
-      core::MultiField<real,3> fields;
-      fields.add_field( immersed_prop_copy );
+      auto immersed_mask_copy = immersed_mask.createDeviceCopy();
+      core::MultiField<core::ImmersedMaskType1,3> fields;
+      fields.add_field( immersed_mask_copy );
       auto fields_halos_larger = coupler.create_and_exchange_halos( fields , hsnew );
       modules::populate_immersed_boundary_halos(coupler,fields_halos_larger.get_field(0),hsnew);
       auto immersed_distance = dm.get<real,3>("dycore_immersed_distance");
@@ -1563,7 +1558,7 @@ namespace modules {
         for (int kk=-hsnew; kk <= hsnew; kk++) {
           for (int jj=-hsnew; jj <= hsnew; jj++) {
             for (int ii=-hsnew; ii <= hsnew; ii++) {
-              if (fields_halos_larger(0,hsnew+k+kk,hsnew+j+jj,hsnew+i+ii) > immersed_thresh) {
+              if (core::ImmersedMask1{fields_halos_larger(0,hsnew+k+kk,hsnew+j+jj,hsnew+i+ii)}.all()) {
                 int distance_loc = std::max(std::abs(kk),std::max(std::abs(jj),std::abs(ii)));
                 distance = std::min(distance,static_cast<real>(std::max(1,distance_loc)));
               }
@@ -1845,9 +1840,9 @@ namespace modules {
         }
       };
 
-      // Call the two lambda functions created above to set up immersed proportion halos,
+      // Call the two lambda functions created above to set up immersed-mask halos,
       //  immersed-distance data, and compute hydrostatic edge values
-      create_immersed_proportion_halos( coupler );
+      create_immersed_mask_halos( coupler );
       compute_hydrostasis_edges       ( coupler );
 
       // Create an output module to be called during coupler.write_output() to write hydrostatic profiles
@@ -1929,7 +1924,7 @@ namespace modules {
         nc.read_all(dm.get<real,1>("hy_dens_cells"    ),"hy_dens_cells"    ,{0});
         nc.read_all(dm.get<real,1>("hy_theta_cells"   ),"hy_theta_cells"   ,{0});
         nc.read_all(dm.get<real,1>("hy_pressure_cells"),"hy_pressure_cells",{0});
-        create_immersed_proportion_halos( coupler );
+        create_immersed_mask_halos( coupler );
         compute_hydrostasis_edges       ( coupler );
       } );
       #ifdef YAKL_AUTO_PROFILE

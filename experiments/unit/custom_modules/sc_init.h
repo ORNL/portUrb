@@ -4,6 +4,7 @@
 #include "main_header.h"
 #include "profiles.h"
 #include "coupler.h"
+#include "helpers/immersed_fields.h"
 #include "TransformMatrices.h"
 #include "hydrostasis.h"
 #include "TriMesh.h"
@@ -429,18 +430,24 @@ namespace custom_modules {
 
     } // if (init_data == ...)
 
-    if (!dm.entry_exists("immersed_proportion")) {
-      dm.register_and_allocate<real>("immersed_proportion",{nz,ny,nx});
+    if (!dm.entry_exists("immersed_mask")) {
+      dm.register_and_allocate<core::ImmersedMaskType1>("immersed_mask",{nz,ny,nx});
     }
     if (!dm.entry_exists("immersed_roughness")) {
       dm.register_and_allocate<real>("immersed_roughness",{nz,ny,nx});
     }
-    dm_immersed_prop.deep_copy_to(dm.get<real,3>("immersed_proportion"));
+    auto const immersed_threshold = coupler.get_option<real>("immersed_threshold",0.5);
+    auto immersed_mask = dm.get<core::ImmersedMaskType1,3>("immersed_mask");
+    yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny,nx),
+                       KOKKOS_LAMBDA(int k,int j,int i) {
+      immersed_mask(k,j,i) = dm_immersed_prop(k,j,i) > immersed_threshold ? 1 : 0;
+    });
     dm_immersed_rough.deep_copy_to(dm.get<real,3>("immersed_roughness"));
-    coupler.register_output_variable<real>("immersed_proportion",core::Coupler::DIMS_3D,
+    coupler.register_output_variable<core::ImmersedMaskType1>("immersed_mask",core::Coupler::DIMS_3D,
                                            {{"units",std::string("1")}});
     coupler.register_output_variable<real>("immersed_roughness",core::Coupler::DIMS_3D,
                                            {{"units",std::string("m")}});
+    modules::register_immersed_fraction_output(coupler);
   }
 
 }
