@@ -630,6 +630,322 @@ namespace modules {
 
 
 
+    template <class FP, int ORD>
+    KOKKOS_INLINE_FUNCTION static void mod_sten_imm_der0_x( SArray<FP                             ,ORD>       & s   , // stencil
+                                                            SArray<core::Coupler::ImmersedMaskType,ORD> const & imm ) {
+      using ImmersedMask = core::Coupler::ImmersedMask;
+      int constexpr hs = (ORD-1)/2; // Halo size
+      int constexpr NS = core::Coupler::immersed_subcells;
+      // Early return for fully fluid stencils
+      bool any_imm = ImmersedMask{imm(0)}.any();
+      for (int i=1; i<ORD; i++) { any_imm |= ImmersedMask{imm(i)}.any(); }
+      if (!any_imm) return;
+      SArray<FP,ORD> snew;
+      snew = 0;
+      snew(hs) = s(hs)*NS*NS; // Initialize the central cell with its original value
+      for (int kk=0; kk<NS; kk++) {
+        for (int jj=0; jj<NS; jj++) {
+          // Right going ray
+          bool imm_hit = ImmersedMask{imm(hs)}.get(kk,jj,NS-1);
+          int  fluid_cell = hs; // Index of the last physical fluid cell
+          for (int i=hs+1; i<ORD; i++) {
+            if (! imm_hit) {
+              bool loc_hit_0 = ImmersedMask{imm(i)}.get(kk,jj,0);
+              bool loc_hit = loc_hit_0;
+              for (int ii=1; ii<NS; ii++) { loc_hit |= ImmersedMask{imm(i)}.get(kk,jj,ii); }
+              imm_hit = loc_hit;
+              fluid_cell = loc_hit_0 ? i-1 : i;
+            }
+            snew(i) += s(imm_hit ? fluid_cell : i);
+          }
+          // Left going ray
+          imm_hit = ImmersedMask{imm(hs)}.get(kk,jj,0);
+          fluid_cell = hs; // Index of the last physical fluid cell
+          for (int i=hs-1; i>=0; i--) {
+            if (! imm_hit) {
+              bool loc_hit_0 = ImmersedMask{imm(i)}.get(kk,jj,NS-1);
+              bool loc_hit = loc_hit_0;
+              for (int ii=NS-2; ii>=0; ii--) { loc_hit |= ImmersedMask{imm(i)}.get(kk,jj,ii); }
+              imm_hit = loc_hit;
+              fluid_cell = loc_hit_0 ? i+1 : i;
+            }
+            snew(i) += s(imm_hit ? fluid_cell : i);
+          }
+        }
+      }
+      FP r_ns_ns = static_cast<FP>(1)/static_cast<FP>(NS*NS);
+      for (int i=0; i < ORD; i++) { s(i) = snew(i)*r_ns_ns; }
+    }
+
+
+
+    template <class FP, int ORD>
+    KOKKOS_INLINE_FUNCTION static void mod_sten_imm_der0_x( SArray<FP,ORD> & s,
+                                                            SArray<core::Coupler::ImmersedMaskType,ORD> const & imm ) {
+      using ImmersedMask = core::Coupler::ImmersedMask;
+      int constexpr hs = (ORD-1)/2;
+      int constexpr NS = core::Coupler::immersed_subcells;
+      // Early return for fully fluid stencils
+      bool any_imm = ImmersedMask{imm(0)}.any();
+      for (int i=1; i<ORD; i++) { any_imm |= ImmersedMask{imm(i)}.any(); }
+      if (!any_imm) return;
+      SArray<FP,ORD> snew;
+      snew = 0;
+      snew(hs) = s(hs)*NS*NS;
+      for (int kk=0; kk<NS; kk++) {
+        for (int jj=0; jj<NS; jj++) {
+          // Positive x-going ray
+          bool imm_hit = ImmersedMask{imm(hs)}.get(kk,jj,NS-1);
+          FP held = s(hs);
+          for (int i=hs+1; i<ORD; i++) {
+            bool loc_hit_0 = ImmersedMask{imm(i)}.get(kk,jj,0);
+            bool loc_hit = loc_hit_0;
+            for (int ii=1; ii<NS; ii++) { loc_hit |= ImmersedMask{imm(i)}.get(kk,jj,ii); }
+            bool new_hit = (!imm_hit) && loc_hit;
+            FP candidate = loc_hit_0 ? s(i-1) : s(i);
+            held = new_hit ? candidate : held;
+            imm_hit |= loc_hit;
+            snew(i) += imm_hit ? held : s(i);
+          }
+          // Negative x-going ray
+          imm_hit = ImmersedMask{imm(hs)}.get(kk,jj,0);
+          held = s(hs);
+          for (int i=hs-1; i>=0; i--) {
+            bool loc_hit_0 = ImmersedMask{imm(i)}.get(kk,jj,NS-1);
+            bool loc_hit = loc_hit_0;
+            for (int ii=NS-2; ii>=0; ii--) { loc_hit |= ImmersedMask{imm(i)}.get(kk,jj,ii); }
+            bool new_hit = (!imm_hit) && loc_hit;
+            FP candidate = loc_hit_0 ? s(i+1) : s(i);
+            held = new_hit ? candidate : held;
+            imm_hit |= loc_hit;
+            snew(i) += imm_hit ? held : s(i);
+          }
+        }
+      }
+      FP r_ns_ns = FP(1)/FP(NS*NS);
+      for (int i=0; i<ORD; i++) { s(i) = snew(i)*r_ns_ns; }
+    }
+
+
+
+    template <class FP, int ORD>
+    KOKKOS_INLINE_FUNCTION static void mod_sten_imm_der0_y( SArray<FP,ORD> & s,
+                                                            SArray<core::Coupler::ImmersedMaskType,ORD> const & imm ) {
+      using ImmersedMask = core::Coupler::ImmersedMask;
+      int constexpr hs = (ORD-1)/2;
+      int constexpr NS = core::Coupler::immersed_subcells;
+      // Early return for fully fluid stencils
+      bool any_imm = ImmersedMask{imm(0)}.any();
+      for (int j=1; j<ORD; j++) { any_imm |= ImmersedMask{imm(j)}.any(); }
+      if (!any_imm) return;
+      SArray<FP,ORD> snew;
+      snew = 0;
+      snew(hs) = s(hs)*NS*NS;
+      for (int kk=0; kk<NS; kk++) {
+        for (int ii=0; ii<NS; ii++) {
+          // Positive y-going ray
+          bool imm_hit = ImmersedMask{imm(hs)}.get(kk,NS-1,ii);
+          FP held = s(hs);
+          for (int j=hs+1; j<ORD; j++) {
+            bool loc_hit_0 = ImmersedMask{imm(j)}.get(kk,0,ii);
+            bool loc_hit = loc_hit_0;
+            for (int jj=1; jj<NS; jj++) { loc_hit |= ImmersedMask{imm(j)}.get(kk,jj,ii); }
+            bool new_hit = (!imm_hit) && loc_hit;
+            FP candidate = loc_hit_0 ? s(j-1) : s(j);
+            held = new_hit ? candidate : held;
+            imm_hit |= loc_hit;
+            snew(j) += imm_hit ? held : s(j);
+          }
+          // Negative y-going ray
+          imm_hit = ImmersedMask{imm(hs)}.get(kk,0,ii);
+          held = s(hs);
+          for (int j=hs-1; j>=0; j--) {
+            bool loc_hit_0 = ImmersedMask{imm(j)}.get(kk,NS-1,ii);
+            bool loc_hit = loc_hit_0;
+            for (int jj=NS-2; jj>=0; jj--) { loc_hit |= ImmersedMask{imm(j)}.get(kk,jj,ii); }
+            bool new_hit = (!imm_hit) && loc_hit;
+            FP candidate = loc_hit_0 ? s(j+1) : s(j);
+            held = new_hit ? candidate : held;
+            imm_hit |= loc_hit;
+            snew(j) += imm_hit ? held : s(j);
+          }
+        }
+      }
+      FP r_ns_ns = FP(1)/FP(NS*NS);
+      for (int j=0; j<ORD; j++) { s(j) = snew(j)*r_ns_ns; }
+    }
+
+
+
+    template <class FP, int ORD>
+    KOKKOS_INLINE_FUNCTION static void mod_sten_imm_der0_z( SArray<FP,ORD> & s,
+                                                            SArray<core::Coupler::ImmersedMaskType,ORD> const & imm ) {
+      using ImmersedMask = core::Coupler::ImmersedMask;
+      int constexpr hs = (ORD-1)/2;
+      int constexpr NS = core::Coupler::immersed_subcells;
+      // Early return for fully fluid stencils
+      bool any_imm = ImmersedMask{imm(0)}.any();
+      for (int k=1; k<ORD; k++) { any_imm |= ImmersedMask{imm(k)}.any(); }
+      if (!any_imm) return;
+      SArray<FP,ORD> snew;
+      snew = 0;
+      snew(hs) = s(hs)*NS*NS;
+      for (int jj=0; jj<NS; jj++) {
+        for (int ii=0; ii<NS; ii++) {
+          // Positive z-going ray
+          bool imm_hit = ImmersedMask{imm(hs)}.get(NS-1,jj,ii);
+          FP held = s(hs);
+          for (int k=hs+1; k<ORD; k++) {
+            bool loc_hit_0 = ImmersedMask{imm(k)}.get(0,jj,ii);
+            bool loc_hit = loc_hit_0;
+            for (int kk=1; kk<NS; kk++) { loc_hit |= ImmersedMask{imm(k)}.get(kk,jj,ii); }
+            bool new_hit = (!imm_hit) && loc_hit;
+            FP candidate = loc_hit_0 ? s(k-1) : s(k);
+            held = new_hit ? candidate : held;
+            imm_hit |= loc_hit;
+            snew(k) += imm_hit ? held : s(k);
+          }
+          // Negative z-going ray
+          imm_hit = ImmersedMask{imm(hs)}.get(0,jj,ii);
+          held = s(hs);
+          for (int k=hs-1; k>=0; k--) {
+            bool loc_hit_0 = ImmersedMask{imm(k)}.get(NS-1,jj,ii);
+            bool loc_hit = loc_hit_0;
+            for (int kk=NS-2; kk>=0; kk--) { loc_hit |= ImmersedMask{imm(k)}.get(kk,jj,ii); }
+            bool new_hit = (!imm_hit) && loc_hit;
+            FP candidate = loc_hit_0 ? s(k+1) : s(k);
+            held = new_hit ? candidate : held;
+            imm_hit |= loc_hit;
+            snew(k) += imm_hit ? held : s(k);
+          }
+        }
+      }
+      FP r_ns_ns = FP(1)/FP(NS*NS);
+      for (int k=0; k<ORD; k++) { s(k) = snew(k)*r_ns_ns; }
+    }
+
+
+
+    template <class FP, int ORD>
+    KOKKOS_INLINE_FUNCTION static void mod_sten_imm_val0_x( SArray<FP,ORD> & s ,
+                                                            SArray<core::Coupler::ImmersedMaskType,ORD> const & imm ) {
+      using ImmersedMask = core::Coupler::ImmersedMask;
+      int constexpr hs = (ORD-1)/2;
+      int constexpr NS = core::Coupler::immersed_subcells;
+      // Early return for fully fluid stencils
+      bool any_imm = ImmersedMask{imm(0)}.any();
+      for (int i=1; i<ORD; i++) { any_imm |= ImmersedMask{imm(i)}.any(); }
+      if (!any_imm) return;
+      SArray<int,ORD> visible_count;
+      visible_count = 0;
+      for (int kk=0; kk<NS; kk++) {
+        for (int jj=0; jj<NS; jj++) {
+          // Positive x-going ray
+          bool imm_hit = ImmersedMask{imm(hs)}.get(kk,jj,NS-1);
+          for (int i=hs+1; i<ORD; i++) {
+            for (int ii=0; ii<NS; ii++) {
+              imm_hit |= ImmersedMask{imm(i)}.get(kk,jj,ii);
+              visible_count(i) += static_cast<int>(!imm_hit);
+            }
+          }
+          // Negative x-going ray
+          imm_hit = ImmersedMask{imm(hs)}.get(kk,jj,0);
+          for (int i=hs-1; i>=0; i--) {
+            for (int ii=NS-1; ii>=0; ii--) {
+              imm_hit |= ImmersedMask{imm(i)}.get(kk,jj,ii);
+              visible_count(i) += static_cast<int>(!imm_hit);
+            }
+          }
+        }
+      }
+      FP constexpr inv_NS3 = FP(1)/FP(NS*NS*NS);
+      for (int i=0; i<ORD; i++) {
+        s(i) *= (i==hs) ? FP(1)-ImmersedMask{imm(i)}.fraction<FP>() : static_cast<FP>(visible_count(i))*inv_NS3;
+      }
+    }
+
+
+
+    template <class FP, int ORD>
+    KOKKOS_INLINE_FUNCTION static void mod_sten_imm_val0_y( SArray<FP,ORD> & s ,
+                                                            SArray<core::Coupler::ImmersedMaskType,ORD> const & imm ) {
+      using ImmersedMask = core::Coupler::ImmersedMask;
+      int constexpr hs = (ORD-1)/2;
+      int constexpr NS = core::Coupler::immersed_subcells;
+      // Early return if nothing's immersed
+      bool any_imm = ImmersedMask{imm(0)}.any();
+      for (int j=1; j<ORD; j++) { any_imm |= ImmersedMask{imm(j)}.any(); }
+      if (!any_imm) return;
+      SArray<int,ORD> visible_count;
+      visible_count = 0;
+      for (int kk=0; kk<NS; kk++) {
+        for (int ii=0; ii<NS; ii++) {
+          // Positive y-going ray
+          bool imm_hit = ImmersedMask{imm(hs)}.get(kk,NS-1,ii);
+          for (int j=hs+1; j<ORD; j++) {
+            for (int jj=0; jj<NS; jj++) {
+              imm_hit |= ImmersedMask{imm(j)}.get(kk,jj,ii);
+              visible_count(j) += static_cast<int>(!imm_hit);
+            }
+          }
+          // Negative y-going ray
+          imm_hit = ImmersedMask{imm(hs)}.get(kk,0,ii);
+          for (int j=hs-1; j>=0; j--) {
+            for (int jj=NS-1; jj>=0; jj--) {
+              imm_hit |= ImmersedMask{imm(j)}.get(kk,jj,ii);
+              visible_count(j) += static_cast<int>(!imm_hit);
+            }
+          }
+        }
+      }
+      FP constexpr inv_NS3 = FP(1)/FP(NS*NS*NS);
+      for (int j=0; j<ORD; j++) {
+        s(j) *= (j==hs) ? FP(1)-ImmersedMask{imm(j)}.fraction<FP>() : static_cast<FP>(visible_count(j))*inv_NS3;
+      }
+    }
+
+
+
+    template <class FP, int ORD>
+    KOKKOS_INLINE_FUNCTION static void mod_sten_imm_val0_z( SArray<FP,ORD> & s ,
+                                                            SArray<core::Coupler::ImmersedMaskType,ORD> const & imm ) {
+      using ImmersedMask = core::Coupler::ImmersedMask;
+      int constexpr hs = (ORD-1)/2;
+      int constexpr NS = core::Coupler::immersed_subcells;
+      // Early return if nothing's immersed
+      bool any_imm = ImmersedMask{imm(0)}.any();
+      for (int k=1; k<ORD; k++) { any_imm |= ImmersedMask{imm(k)}.any(); }
+      if (!any_imm) return;
+      SArray<int,ORD> visible_count;
+      visible_count = 0;
+      for (int jj=0; jj<NS; jj++) {
+        for (int ii=0; ii<NS; ii++) {
+          // Positive z-going ray
+          bool imm_hit = ImmersedMask{imm(hs)}.get(NS-1,jj,ii);
+          for (int k=hs+1; k<ORD; k++) {
+            for (int kk=0; kk<NS; kk++) {
+              imm_hit |= ImmersedMask{imm(k)}.get(kk,jj,ii);
+              visible_count(k) += static_cast<int>(!imm_hit);
+            }
+          }
+          // Negative z-going ray
+          imm_hit = ImmersedMask{imm(hs)}.get(0,jj,ii);
+          for (int k=hs-1; k>=0; k--) {
+            for (int kk=NS-1; kk>=0; kk--) {
+              imm_hit |= ImmersedMask{imm(k)}.get(kk,jj,ii);
+              visible_count(k) += static_cast<int>(!imm_hit);
+            }
+          }
+        }
+      }
+      FP constexpr inv_NS3 = FP(1)/FP(NS*NS*NS);
+      for (int k=0; k<ORD; k++) {
+        s(k) *= (k==hs) ? FP(1)-ImmersedMask{imm(k)}.fraction<FP>() : static_cast<FP>(visible_count(k))*inv_NS3;
+      }
+    }
+
+
+
     int static constexpr idP = 5; // Index of pressure in total array of num_state+1+num_tracers in compute_tendencies
 
     // Compute the tendencies (time derivatives) of the state and tracer variables
@@ -767,60 +1083,80 @@ namespace modules {
       /////////////////////////////////////////////////////////////////////////////////////////
       // Reconstruct upwind cell-edge pressure and momentum in x-direction
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx+1) , KOKKOS_LAMBDA (int k, int j, int i) {
-        SArray<bool,ord> immersed; // Whether a stencil cell is immersed
+        SArray<ImmersedMaskType,ord> immersed; // Whether a stencil cell is immersed
         SArray<FLOC,ord> s;        // Stencil values
         
         // Load the stencils for cell immersion and pressure with the cell to the left of the edge as the center cell
-        for (int ii = 0; ii < ord; ii++) { immersed(ii) = ImmersedMask{immersed_mask (hs+k,hs+j,i+ii)}.all(); }
+        for (int ii = 0; ii < ord; ii++) { immersed(ii) = immersed_mask(hs+k,hs+j,i+ii); }
         for (int ii = 0; ii < ord; ii++) { s       (ii) = fields_loc(idP,hs+k,hs+j,i+ii); }
         // Upon encountering an immersed boundary, set zero derivative boundary conditions from there out in that direction
-        modify_stencil_immersed_der0( s , immersed );
+        mod_sten_imm_der0_x( s , immersed );
         FLOC p_L, dummy;  // To hold left pressure and dummy right pressure
-        if (use_weno || (imm_weno && immersed_dist(k,j,std::min(nx-1,i)) <= 6)) { Limiter::value_based(s,dummy,p_L,false,false); }
-        else                                                               { p_L = TransformMatrices::sampR(s); }
+        if (use_weno || (imm_weno && immersed_dist(k,j,std::min(nx-1,i)) <= 6)) {
+          Limiter::value_based(s,dummy,p_L,false,false);
+        } else {
+          p_L = TransformMatrices::sampR(s);
+        }
 
         // Load the stencil for momentum with the cell to the left of the edge as the center cell
         for (int ii = 0; ii < ord; ii++) { s(ii) = (fields_loc(idR,hs+k,hs+j,i+ii)+hy_dens_cells(hs+k))*
                                                     fields_loc(idU,hs+k,hs+j,i+ii); }
+        mod_sten_imm_val0_x( s , immersed );
         // Non-WENO reconstruction of momentum at this edge from the left side
         FLOC ru_L = 0;
         if (use_weno || (imm_weno && immersed_dist(k,j,std::min(nx-1,i)) <= 6)) {
-          Limiter::value_based(s,dummy,ru_L,immersed(hsm1-1),immersed(hsm1+1));
+          Limiter::value_based(s,dummy,ru_L,ImmersedMask{immersed(hsm1-1)}.any(),ImmersedMask{immersed(hsm1+1)}.any());
+        } else {
+          ru_L = TransformMatrices::sampR(s);
         }
-        else                                                               { ru_L = TransformMatrices::sampR(s); }
 
         // Load the stencils for cell immersion and pressure with the cell to the right of the edge as the center cell
-        for (int ii = 0; ii < ord; ii++) { immersed(ii) = ImmersedMask{immersed_mask (hs+k,hs+j,i+ii+1)}.all(); }
+        for (int ii = 0; ii < ord; ii++) { immersed(ii) = immersed_mask (hs+k,hs+j,i+ii+1); }
         for (int ii = 0; ii < ord; ii++) { s       (ii) = fields_loc(idP,hs+k,hs+j,i+ii+1); }
         // Upon encountering an immersed boundary, set zero derivative boundary conditions from there out in that direction
-        modify_stencil_immersed_der0( s , immersed );
+        mod_sten_imm_der0_x( s , immersed );
         FLOC p_R; // To hold right pressure
-        if (use_weno || (imm_weno && immersed_dist(k,j,std::min(nx-1,i)) <= 6)) { Limiter::value_based(s,p_R,dummy,false,false); }
-        else                                                               { p_R = TransformMatrices::sampL(s);      }
+        if (use_weno || (imm_weno && immersed_dist(k,j,std::min(nx-1,i)) <= 6)) {
+          Limiter::value_based(s,p_R,dummy,false,false);
+        } else {
+          p_R = TransformMatrices::sampL(s);
+        }
 
         // Load the stencil for momentum with the cell to the right of the edge as the center cell
         for (int ii = 0; ii < ord; ii++) { s(ii) = (fields_loc(idR,hs+k,hs+j,i+ii+1)+hy_dens_cells(hs+k))*
                                                     fields_loc(idU,hs+k,hs+j,i+ii+1); }
+        mod_sten_imm_val0_x( s , immersed );
         // Non-WENO reconstruction of momentum at this edge from the right side
         FLOC ru_R = 0;
         if (use_weno || (imm_weno && immersed_dist(k,j,std::min(nx-1,i)) <= 6)) {
-          Limiter::value_based(s,ru_R,dummy,immersed(hsm1-1),immersed(hsm1+1));
+          Limiter::value_based(s,ru_R,dummy,ImmersedMask{immersed(hsm1-1)}.any(),ImmersedMask{immersed(hsm1+1)}.any());
+        } else {
+          ru_R = TransformMatrices::sampL(s);
         }
-        else                                                               { ru_R = TransformMatrices::sampL(s);      }
-        bool immersed_L = ImmersedMask{immersed_mask(hs+k,hs+j,hs+i-1)}.all();
-        bool immersed_R = ImmersedMask{immersed_mask(hs+k,hs+j,hs+i  )}.all();
-        if (immersed_L || immersed_R) {
-          ru_L = 0;
-          ru_R = 0;
-          if      (immersed_L && ! immersed_R) p_L = p_R;
-          else if (immersed_R && ! immersed_L) p_R = p_L;
-        }
+
         // Compute the upwind state of pressure and momentum at this edge
-        p_x (k,j,i) = 0.5f*(p_L  + p_R  - cs*(ru_R-ru_L)   );
-        ru_x(k,j,i) = 0.5f*(ru_L + ru_R -    (p_R -p_L )/cs);
-        if ((px == 0 && i == 0 && wall_x1) || (px == nproc_x-1 && i == nx && wall_x2)) {
-          ru_x(k,j,i) = 0;
+        FLOC p_upw  = 0.5f*(p_L  + p_R  - cs*(ru_R-ru_L)   );
+        FLOC ru_upw = 0.5f*(ru_L + ru_R -    (p_R -p_L )/cs);
+
+        bool wall_x1_loc = wall_x1 && px == 0         && i == 0 ;
+        bool wall_x2_loc = wall_x2 && px == nproc_x-1 && i == nx;
+        ImmersedMask imm_L{immersed_mask(hs+k,hs+j,hs+i-1)};
+        ImmersedMask imm_R{immersed_mask(hs+k,hs+j,hs+i  )};
+        FLOC p_upw_corr  = 0;
+        FLOC ru_upw_corr = 0;
+        for (int kk=0; kk < NS; kk++) {
+          for (int jj=0; jj < NS; jj++) {
+            bool imm_L_loc = imm_L.get(kk,jj,NS-1) || wall_x1_loc;
+            bool imm_R_loc = imm_R.get(kk,jj,0   ) || wall_x2_loc;
+            ru_upw_corr += (imm_L_loc || imm_R_loc) ? 0 : ru_upw;
+            if      (imm_L_loc && !imm_R_loc) { p_upw_corr += p_R - cs*ru_R; }
+            else if (imm_R_loc && !imm_L_loc) { p_upw_corr += p_L + cs*ru_L; }
+            else                              { p_upw_corr += p_upw; }
+          }
         }
+
+        p_x (k,j,i) = p_upw_corr /float(NS*NS);
+        ru_x(k,j,i) = ru_upw_corr/float(NS*NS);
       });
 
       // Reconstruct upwind cell-edge pressure and momentum in y-direction
@@ -829,21 +1165,25 @@ namespace modules {
         SArray<FLOC,ord> s;         // Stencil values
 
         // Load the stencils for cell immersion and pressure with the cell left of the edge as the center cell
-        for (int jj = 0; jj < ord; jj++) { immersed(jj) = ImmersedMask{immersed_mask (hs+k,j+jj,hs+i)}.all(); }
+        for (int jj = 0; jj < ord; jj++) { immersed(jj) = immersed_mask (hs+k,j+jj,hs+i); }
         for (int jj = 0; jj < ord; jj++) { s       (jj) = fields_loc(idP,hs+k,j+jj,hs+i); }
         // Upon encountering an immersed boundary, set zero derivative boundary conditions from there out in that direction
-        modify_stencil_immersed_der0( s , immersed );
+        mod_sten_imm_der0_x( s , immersed );
         FLOC p_L, dummy; // To hold left pressure and dummy right pressure
-        if (use_weno || (imm_weno && immersed_dist(k,std::min(ny-1,j),i) <= 6)) { Limiter::value_based(s,dummy,p_L,false,false); }
-        else                                                               { p_L = TransformMatrices::sampR(s);      }
+        if (use_weno || (imm_weno && immersed_dist(k,std::min(ny-1,j),i) <= 6)) {
+          Limiter::value_based(s,dummy,p_L,false,false);
+        } else {
+          p_L = TransformMatrices::sampR(s);
+        }
 
         // Load the stencil for momentum with the cell left of the edge as the center cell
         for (int jj = 0; jj < ord; jj++) { s(jj) = (fields_loc(idR,hs+k,j+jj,hs+i)+hy_dens_cells(hs+k))*
                                                     fields_loc(idV,hs+k,j+jj,hs+i); }
+        mod_sten_imm_val0_x( s , immersed );
         // Non-WENO reconstruction of momentum at this edge from the left side
         FLOC rv_L;
         if (use_weno || (imm_weno && immersed_dist(k,std::min(ny-1,j),i) <= 6)) {
-          Limiter::value_based(s,dummy,rv_L,immersed(hsm1-1),immersed(hsm1+1));
+          Limiter::value_based(s,dummy,rv_L,ImmersedMask{immersed(hsm1-1)}.any(),ImmersedMask{immersed(hsm1+1)}.any());
         }
         else                                                               { rv_L = TransformMatrices::sampR(s);      }
         if (wall_y1 && py == 0         && j == 0 ) rv_L = 0; // Impose wall boundary condition
@@ -983,7 +1323,6 @@ namespace modules {
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx+1) , KOKKOS_LAMBDA (int k, int j, int i) {
         SArray<bool,ord> immersed; // Whether a stencil cell is immersed
         FLOC ru = ru_x(k,j,i);        // Acoustically upwinded momentum in x-direction
-        if (ImmersedMask{immersed_mask(hs+k,hs+j,hs+i-1)}.all() || ImmersedMask{immersed_mask(hs+k,hs+j,hs+i)}.all()) ru = 0;
         int ind = ru > 0 ? 0 : 1;     // Determine index offset based on flow direction
         // Load the cell immersersion stencil based on upwind offset
         for (int ii = 0; ii < ord; ii++) { immersed(ii) = ImmersedMask{immersed_mask(hs+k,hs+j,i+ii+ind)}.all(); }
@@ -1012,7 +1351,7 @@ namespace modules {
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny+1,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
         SArray<bool,ord> immersed; // Whether a stencil cell is immersed
         FLOC rv = rv_y(k,j,i);        // Acoustically upwinded momentum in y-direction
-        if (ImmersedMask{immersed_mask(hs+k,hs+j-1,hs+i)}.all() || ImmersedMask{immersed_mask(hs+k,hs+j,hs+i)}.all()) rv = 0;
+        rv *= (1-static_cast<FLOC>(num_blocked)/(NS*NS));
         int ind = rv > 0 ? 0 : 1;     // Determine index offset based on flow direction
         // Load the cell immersion stencil based on upwind offset
         for (int jj = 0; jj < ord; jj++) { immersed(jj) = ImmersedMask{immersed_mask(hs+k,j+jj+ind,hs+i)}.all(); }
@@ -1041,7 +1380,6 @@ namespace modules {
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz+1,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
         SArray<bool,ord> immersed; // Whether a stencil cell is immersed
         FLOC rw = rw_z(k,j,i);        // Acoustically upwinded momentum in z-direction
-        if (ImmersedMask{immersed_mask(hs+k-1,hs+j,hs+i)}.all() || ImmersedMask{immersed_mask(hs+k,hs+j,hs+i)}.all()) rw = 0;
         int ind = rw > 0 ? 0 : 1;     // Determine index offset based on flow direction
         // Load the cell immersion stencil based on upwind offset
         for (int kk = 0; kk < ord; kk++) { immersed(kk) = ImmersedMask{immersed_mask(k+kk+ind,hs+j,hs+i)}.all(); }

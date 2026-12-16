@@ -14,7 +14,7 @@
 #include <typeindex>
 
 #ifndef PORTURB_IMMERSED_SUBCELLS
-#define PORTURB_IMMERSED_SUBCELLS 1
+#define PORTURB_IMMERSED_SUBCELLS 2
 #endif
 
 // The Coupler class holds everything a component or module of this model would need in order to perform its
