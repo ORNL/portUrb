@@ -18,6 +18,8 @@ namespace modules {
                                                                real            u0       ,
                                                                real            v0       ,
                                                                real            tau = 10 ) {
+    using ImmersedMask = core::Coupler::ImmersedMask;
+    using ImmersedMaskType = core::Coupler::ImmersedMaskType;
     using yakl::SimpleBounds;
     auto dz      = coupler.get_dz  ().createHostCopy(); // dz on host to find vertical index
     auto zint    = coupler.get_zint().createHostCopy(); // zint on host to find vertical index
@@ -29,7 +31,7 @@ namespace modules {
     auto &dm     = coupler.get_data_manager_readwrite();  // data manager for read/write access
     auto uvel    = dm.get<real,3>("uvel");  // get u-velocity field
     auto vvel    = dm.get<real,3>("vvel");  // get v-velocity field
-    auto imm     = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
+    auto imm     = dm.get<ImmersedMaskType const,3>("immersed_mask");
     // Find the cell whose midpoint forms the lower bound for interpolation
     int k1_search = -1;
     if (height < dz(0)/2) {
@@ -77,7 +79,7 @@ namespace modules {
     real u_forcing = dt / tau*(u0-u);
     real v_forcing = dt / tau*(v0-v);
     yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-      if (core::ImmersedMask1{imm(k,j,i)}.none()) {
+      if (ImmersedMask{imm(k,j,i)}.none()) {
         uvel(k,j,i) += u_forcing;
         vvel(k,j,i) += v_forcing;
       }
@@ -103,6 +105,8 @@ namespace modules {
                                                               real            u0       ,
                                                               real            v0       ,
                                                               real            tau = 10 ) {
+    using ImmersedMask = core::Coupler::ImmersedMask;
+    using ImmersedMaskType = core::Coupler::ImmersedMaskType;
     using yakl::SimpleBounds;
     auto nz   = coupler.get_nz();  // number of vertical levels
     auto ny   = coupler.get_ny();  // local number of cells in y-direction
@@ -110,11 +114,11 @@ namespace modules {
     auto &dm  = coupler.get_data_manager_readwrite();  // data manager for read/write access
     auto uvel = dm.get<real,3>("uvel");   // get u-velocity field
     auto vvel = dm.get<real,3>("vvel");   // get v-velocity field
-    auto imm     = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
+    auto imm     = dm.get<ImmersedMaskType const,3>("immersed_mask");
     real u_forcing = dt / tau*(u0-u_in);  // compute u forcing
     real v_forcing = dt / tau*(v0-v_in);  // compute v forcing
     yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-      if (core::ImmersedMask1{imm(k,j,i)}.none()) {
+      if (ImmersedMask{imm(k,j,i)}.none()) {
         uvel(k,j,i) += u_forcing;
         vvel(k,j,i) += v_forcing;
       }
@@ -133,6 +137,8 @@ namespace modules {
                                                  real            dt      ,
                                                  real            utend   ,
                                                  real            vtend   ) {
+    using ImmersedMask = core::Coupler::ImmersedMask;
+    using ImmersedMaskType = core::Coupler::ImmersedMaskType;
     using yakl::SimpleBounds;
     auto nz   = coupler.get_nz();  // number of vertical levels
     auto ny   = coupler.get_ny();  // local number of cells in y-direction
@@ -140,10 +146,10 @@ namespace modules {
     auto &dm  = coupler.get_data_manager_readwrite();  // data manager for read/write access
     auto uvel = dm.get<real,3>("uvel");  // get u-velocity field
     auto vvel = dm.get<real,3>("vvel");  // get v-velocity field
-    auto imm  = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
+    auto imm  = dm.get<ImmersedMaskType const,3>("immersed_mask");
     // Apply the specified wind tendencies uniformly
     yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-      if (core::ImmersedMask1{imm(k,j,i)}.none()) {
+      if (ImmersedMask{imm(k,j,i)}.none()) {
         uvel(k,j,i) += dt*utend;
         vvel(k,j,i) += dt*vtend;
       }
@@ -163,6 +169,8 @@ namespace modules {
                                                                real            u0      ,
                                                                real            v0      ,
                                                                real            tau     ) {
+    using ImmersedMask = core::Coupler::ImmersedMask;
+    using ImmersedMaskType = core::Coupler::ImmersedMaskType;
     using yakl::SimpleBounds;
     auto dx      = coupler.get_dx();
     auto dy      = coupler.get_dy();
@@ -178,7 +186,7 @@ namespace modules {
     auto &dm     = coupler.get_data_manager_readwrite();  // data manager for read/write access
     auto uvel    = dm.get<real,3>("uvel");  // get u-velocity field
     auto vvel    = dm.get<real,3>("vvel");  // get v-velocity field
-    auto imm     = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
+    auto imm     = dm.get<ImmersedMaskType const,3>("immersed_mask");
     // Find the cell whose midpoint forms the lower bound for interpolation
     int  k1 = 0;
     int  k2 = 0;
@@ -210,7 +218,7 @@ namespace modules {
     real u = uvel_sum / count_sum;
     real v = vvel_sum / count_sum;
     yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-      if (core::ImmersedMask1{imm(k,j,i)}.none()) {
+      if (ImmersedMask{imm(k,j,i)}.none()) {
         uvel(k,j,i) += dt/tau*(u0-u);
         if (force_v) vvel(k,j,i) += dt/tau*(v0-v);
       }

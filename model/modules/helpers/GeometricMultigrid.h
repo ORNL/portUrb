@@ -1050,7 +1050,7 @@ public:
     }
     auto valid_boundary_pair = [&] (std::string const &lower, std::string const &upper) {
       bool const periodic = lower == "periodic" && upper == "periodic";
-      bool const walls = core::is_wall_boundary(lower) && core::is_wall_boundary(upper);
+      bool const walls = core::Coupler::is_wall_boundary(lower) && core::Coupler::is_wall_boundary(upper);
       return periodic || walls;
     };
     std::string const bc_x1 = coupler.get_option<std::string>("bc_x1");

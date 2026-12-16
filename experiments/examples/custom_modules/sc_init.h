@@ -12,6 +12,8 @@
 namespace custom_modules {
 
   inline void sc_init( core::Coupler & coupler ) {
+    using ImmersedMask = core::Coupler::ImmersedMask;
+    using ImmersedMaskType = core::Coupler::ImmersedMaskType;
     using yakl::SimpleBounds;
     // Grid and variable parameters
     auto nx        = coupler.get_nx();
@@ -940,21 +942,21 @@ namespace custom_modules {
     } // if (init_data == ...)
 
     if (!dm.entry_exists("immersed_mask")) {
-      dm.register_and_allocate<core::ImmersedMaskType1>("immersed_mask",{nz,ny,nx});
+      dm.register_and_allocate<ImmersedMaskType>("immersed_mask",{nz,ny,nx});
     }
     if (!dm.entry_exists("immersed_roughness")) {
       dm.register_and_allocate<real>("immersed_roughness",{nz,ny,nx});
     }
     auto const immersed_threshold = coupler.get_option<real>("immersed_threshold",0.5);
-    auto immersed_mask = dm.get<core::ImmersedMaskType1,3>("immersed_mask");
-    auto const immersed_val = core::ImmersedMask1::MASK;
-    auto const reset_val = core::ImmersedMask1::reset_val;
+    auto immersed_mask = dm.get<ImmersedMaskType,3>("immersed_mask");
+    auto const immersed_val = ImmersedMask::MASK;
+    auto const reset_val = ImmersedMask::reset_val;
     yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny,nx),
                        KOKKOS_LAMBDA(int k,int j,int i) {
       immersed_mask(k,j,i) = dm_immersed_prop(k,j,i) > immersed_threshold ? immersed_val : reset_val;
     });
     dm_immersed_rough.deep_copy_to(dm.get<real,3>("immersed_roughness"));
-    coupler.register_output_variable<core::ImmersedMaskType1>("immersed_mask",core::Coupler::DIMS_3D,
+    coupler.register_output_variable<ImmersedMaskType>("immersed_mask",core::Coupler::DIMS_3D,
                                            {{"units",std::string("1")}});
     coupler.register_output_variable<real>("immersed_roughness",core::Coupler::DIMS_3D,
                                            {{"units",std::string("m")}});

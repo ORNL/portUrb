@@ -10,6 +10,8 @@
 namespace custom_modules {
 
   inline void sc_perturb( core::Coupler & coupler ) {
+    using ImmersedMask = core::Coupler::ImmersedMask;
+    using ImmersedMaskType = core::Coupler::ImmersedMaskType;
     using yakl::SimpleBounds;
     auto nx       = coupler.get_nx();
     auto ny       = coupler.get_ny();
@@ -42,7 +44,7 @@ namespace custom_modules {
     auto dm_vvel  = dm.get<real,3>("vvel"       );
     auto dm_wvel  = dm.get<real,3>("wvel"       );
     auto dm_temp  = dm.get<real,3>("temperature");
-    auto dm_imm   = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
+    auto dm_imm   = dm.get<ImmersedMaskType const,3>("immersed_mask");
 
     const int nqpoints = 9;
     SArray<real,nqpoints> qpoints;
@@ -64,7 +66,7 @@ namespace custom_modules {
 
       real u0 = 10;
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-        if (core::ImmersedMask1{dm_imm(k,j,i)}.none()) {
+        if (ImmersedMask{dm_imm(k,j,i)}.none()) {
           yakl::Random rng(0,3*(k*ny_glob*nx_glob + (j_beg+j)*nx_glob + i_beg+i));
           dm_uvel(k,j,i) += rng.gen_uniform<real>(-0.1,0.1)*u0;
           dm_vvel(k,j,i) += rng.gen_uniform<real>(-0.1,0.1)*u0;

@@ -16,6 +16,8 @@ namespace modules {
   //   geostrophic_wind_forcing_specified routine.
   // This routine applyies geostrophic forcing to the overall model column rather than each individual cell.
   inline real2d geostrophic_wind_forcing( core::Coupler &coupler , real dt , real lat_g , real u_g , real v_g ) {
+    using ImmersedMask = core::Coupler::ImmersedMask;
+    using ImmersedMaskType = core::Coupler::ImmersedMaskType;
     using yakl::SimpleBounds;
     auto nz      = coupler.get_nz();       // number of vertical levels
     auto ny      = coupler.get_ny();       // number of local cells in the y-direction
@@ -25,7 +27,7 @@ namespace modules {
     auto &dm     = coupler.get_data_manager_readwrite();  // get the data manager with read/write access
     auto uvel    = dm.get<real,3>("uvel");  // Get the 3D u-velocity field
     auto vvel    = dm.get<real,3>("vvel");  // Get the 3D v-velocity field
-    auto imm     = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
+    auto imm     = dm.get<ImmersedMaskType const,3>("immersed_mask");
     real fcor    = 2*7.2921e-5*std::sin(lat_g/180*M_PI);  // Compute coriolis parameter
     int constexpr idU  = 0;  // label for u-velocity in the column-averaged array
     int constexpr idV  = 1;  // label for v-velocity in the column-averaged array
@@ -46,8 +48,8 @@ namespace modules {
     col = coupler.get_parallel_comm().all_reduce( col , MPI_SUM , "" );
     // Apply geostrophic forcing to the u and v velocity fields based on averaged column forcing
     yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-      if (core::ImmersedMask1{imm(k,j,i)}.none()) uvel(k,j,i) += dt*( fcor*(col(idV,k)-v_g));
-      if (core::ImmersedMask1{imm(k,j,i)}.none()) vvel(k,j,i) += dt*(-fcor*(col(idU,k)-u_g));
+      if (ImmersedMask{imm(k,j,i)}.none()) uvel(k,j,i) += dt*( fcor*(col(idV,k)-v_g));
+      if (ImmersedMask{imm(k,j,i)}.none()) vvel(k,j,i) += dt*(-fcor*(col(idU,k)-u_g));
     });
     return col; // Return the column-averaged velocities to be used by geostrophic_wind_forcing_specified
   }
@@ -64,6 +66,8 @@ namespace modules {
   // This routine applies geostrophic forcing to the overall model column rather than each individual cell.
   inline void geostrophic_wind_forcing_specified( core::Coupler &coupler , real dt , real lat_g , real u_g , real v_g ,
                                                   real2d const &col ) {
+    using ImmersedMask = core::Coupler::ImmersedMask;
+    using ImmersedMaskType = core::Coupler::ImmersedMaskType;
     using yakl::SimpleBounds;
     auto nz      = coupler.get_nz();       // number of vertical levels
     auto ny      = coupler.get_ny();       // number of local cells in the y-direction
@@ -73,14 +77,14 @@ namespace modules {
     auto &dm     = coupler.get_data_manager_readwrite();  // get the data manager with read/write access
     auto uvel    = dm.get<real,3>("uvel");  // Get the 3D u-velocity field
     auto vvel    = dm.get<real,3>("vvel");  // Get the 3D v-velocity field
-    auto imm     = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
+    auto imm     = dm.get<ImmersedMaskType const,3>("immersed_mask");
     real fcor    = 2*7.2921e-5*std::sin(lat_g/180*M_PI);  // Compute coriolis parameter
     int constexpr idU  = 0;  // label for u-velocity in the column-averaged array
     int constexpr idV  = 1;  // label for v-velocity in the column-averaged array
     // Apply geostrophic forcing to the u and v velocity fields based on averaged column forcing
     yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-      if (core::ImmersedMask1{imm(k,j,i)}.none()) uvel(k,j,i) += dt*( fcor*(col(idV,k)-v_g));
-      if (core::ImmersedMask1{imm(k,j,i)}.none()) vvel(k,j,i) += dt*(-fcor*(col(idU,k)-u_g));
+      if (ImmersedMask{imm(k,j,i)}.none()) uvel(k,j,i) += dt*( fcor*(col(idV,k)-v_g));
+      if (ImmersedMask{imm(k,j,i)}.none()) vvel(k,j,i) += dt*(-fcor*(col(idU,k)-u_g));
     });
   }
 
@@ -93,6 +97,8 @@ namespace modules {
   // v_g     : Geostrophic meridional wind speed in m/s
   // This routine applies geostrophic forcing to each individual cell rather than the overall model column.
   inline void geostrophic_wind_forcing_indiv( core::Coupler &coupler , real dt , real lat_g , real u_g , real v_g ) {
+    using ImmersedMask = core::Coupler::ImmersedMask;
+    using ImmersedMaskType = core::Coupler::ImmersedMaskType;
     using yakl::SimpleBounds;
     auto nz      = coupler.get_nz();        // number of vertical levels
     auto ny      = coupler.get_ny();        // number of local cells in the y-direction
@@ -102,12 +108,12 @@ namespace modules {
     auto &dm     = coupler.get_data_manager_readwrite();  // get the data manager with read/write access
     auto uvel    = dm.get<real,3>("uvel");  // Get the 3D u-velocity field
     auto vvel    = dm.get<real,3>("vvel");  // Get the 3D v-velocity field
-    auto imm     = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
+    auto imm     = dm.get<ImmersedMaskType const,3>("immersed_mask");
     real fcor    = 2*7.2921e-5*std::sin(lat_g/180*M_PI);  // Compute coriolis parameter
     // Apply geostrophic forcing to the u and v velocity fields for each individual cell
     yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-      if (core::ImmersedMask1{imm(k,j,i)}.none()) uvel(k,j,i) += dt*( fcor*(vvel(k,j,i)-v_g));
-      if (core::ImmersedMask1{imm(k,j,i)}.none()) vvel(k,j,i) += dt*(-fcor*(uvel(k,j,i)-u_g));
+      if (ImmersedMask{imm(k,j,i)}.none()) uvel(k,j,i) += dt*( fcor*(vvel(k,j,i)-v_g));
+      if (ImmersedMask{imm(k,j,i)}.none()) vvel(k,j,i) += dt*(-fcor*(uvel(k,j,i)-u_g));
     });
   }
 

@@ -7,6 +7,7 @@ namespace modules {
   template <class Array>
   inline void populate_immersed_boundary_halos(core::Coupler const &coupler, Array const &halos,
                                                 int hs, bool frictioned_walls_only = false) {
+    using ImmersedMask = core::Coupler::ImmersedMask;
     using yakl::SimpleBounds;
     auto const nx = coupler.get_nx();
     auto const ny = coupler.get_ny();
@@ -24,7 +25,7 @@ namespace modules {
     bool const periodic_z1 = bc_z1 == "periodic";
     bool const periodic_z2 = bc_z2 == "periodic";
     auto is_wall = [=](std::string const &bc) {
-      return frictioned_walls_only ? core::is_frictioned_wall(bc) : core::is_wall_boundary(bc);
+      return frictioned_walls_only ? core::Coupler::is_frictioned_wall(bc) : core::Coupler::is_wall_boundary(bc);
     };
     bool const wall_x1 = is_wall(bc_x1);
     bool const wall_x2 = is_wall(bc_x2);
@@ -32,8 +33,8 @@ namespace modules {
     bool const wall_y2 = is_wall(bc_y2);
     bool const wall_z1 = is_wall(bc_z1);
     bool const wall_z2 = is_wall(bc_z2);
-    auto const immersed_val = core::ImmersedMask1::MASK;
-    auto const reset_val = core::ImmersedMask1::reset_val;
+    auto const immersed_val = ImmersedMask::MASK;
+    auto const reset_val = ImmersedMask::reset_val;
 
     yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(2*hs,ny+2*hs,nx+2*hs),
                        KOKKOS_LAMBDA(int kk,int j,int i) {
@@ -90,9 +91,11 @@ namespace modules {
   }
 
   inline void register_immersed_fraction_output(core::Coupler &coupler) {
+    using ImmersedMask = core::Coupler::ImmersedMask;
+    using ImmersedMaskType = core::Coupler::ImmersedMaskType;
     coupler.register_write_output_module([](core::Coupler &coupler, core::FileIO &nc) {
       auto const &dm = coupler.get_data_manager_readonly();
-      auto const mask = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
+      auto const mask = dm.get<ImmersedMaskType const,3>("immersed_mask");
       int const nz = coupler.get_nz();
       int const ny = coupler.get_ny();
       int const nx = coupler.get_nx();
@@ -100,7 +103,7 @@ namespace modules {
 
       yakl::parallel_for(YAKL_AUTO_LABEL(),yakl::SimpleBounds<3>(nz,ny,nx),
                          KOKKOS_LAMBDA(int k,int j,int i) {
-        core::ImmersedMask1 const bits(mask(k,j,i));
+        ImmersedMask const bits(mask(k,j,i));
         fraction(k,j,i) = bits.fraction<float>();
       });
 

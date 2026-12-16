@@ -20,6 +20,8 @@ This code will handle the rest.
 */
 
 int main(int argc, char** argv) {
+  using ImmersedMask = core::Coupler::ImmersedMask;
+  using ImmersedMaskType = core::Coupler::ImmersedMaskType;
   MPI_Init( &argc , &argv );
   Kokkos::initialize();
   yakl::init();
@@ -136,12 +138,12 @@ int main(int argc, char** argv) {
         {
           using yakl::SimpleBounds;
           auto smoke = coupler.get_data_manager_readwrite().get<real      ,3>("smoke");
-          auto imm   = coupler.get_data_manager_readonly() .get<core::ImmersedMaskType1 const,3>("immersed_mask");
+          auto imm   = coupler.get_data_manager_readonly() .get<ImmersedMaskType const,3>("immersed_mask");
           auto nx = coupler.get_nx();
           auto ny = coupler.get_ny();
           auto nz = coupler.get_nz();
           yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<2>(ny,nx) , KOKKOS_LAMBDA (int j, int i) {
-            if (core::ImmersedMask1{imm(0,j,i)}.none()) smoke(0,j,i) += dt*1.0e-4/sim_time;
+            if (ImmersedMask{imm(0,j,i)}.none()) smoke(0,j,i) += dt*1.0e-4/sim_time;
           });
         }
         coupler.run_module( [&] (Coupler &c) { uniform_pg_wind_forcing_height(c,dt,hr,ur,vr,tr); } , "pg_forcing"     );

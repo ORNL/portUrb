@@ -13,45 +13,46 @@
 #include <variant>
 #include <typeindex>
 
+#ifndef PORTURB_IMMERSED_SUBCELLS
+#define PORTURB_IMMERSED_SUBCELLS 1
+#endif
+
 // The Coupler class holds everything a component or module of this model would need in order to perform its
 // changes to the model state
 
-
 namespace core {
 
-  using ImmersedMask1 = Bitset3D<1,1,1>;
-  using ImmersedMask2 = Bitset3D<2,2,2>;
-  using ImmersedMask3 = Bitset3D<3,3,3>;
-  using ImmersedMask4 = Bitset3D<4,4,4>;
-  using ImmersedMaskType1 = ImmersedMask1::value_type;
-  using ImmersedMaskType2 = ImmersedMask2::value_type;
-  using ImmersedMaskType3 = ImmersedMask3::value_type;
-  using ImmersedMaskType4 = ImmersedMask4::value_type;
-
-  // Attribute types are restricted to the portable intersection of PNetCDF CDF-5 and ADIOS2 BP5.
-  using OutputAttributeValue = std::variant<
-      std::int8_t, std::uint8_t, std::int16_t, std::uint16_t, std::int32_t, std::uint32_t,
-      std::int64_t, std::uint64_t, float, double, std::string,
-      std::vector<std::int8_t>, std::vector<std::uint8_t>,
-      std::vector<std::int16_t>, std::vector<std::uint16_t>,
-      std::vector<std::int32_t>, std::vector<std::uint32_t>,
-      std::vector<std::int64_t>, std::vector<std::uint64_t>,
-      std::vector<float>, std::vector<double>>;
-
-  struct OutputAttribute {
-    std::string          name;
-    OutputAttributeValue value;
-  };
-
-  inline bool is_wall_boundary(std::string const &boundary_condition) {
-    return boundary_condition == "wall_free_slip" || boundary_condition == "wall_frictioned";
-  }
-
-  inline bool is_frictioned_wall(std::string const &boundary_condition) {
-    return boundary_condition == "wall_frictioned";
-  }
 
   class Coupler {
+  public:
+    int static constexpr immersed_subcells = PORTURB_IMMERSED_SUBCELLS;
+
+    using ImmersedMask = Bitset3D<immersed_subcells,immersed_subcells,immersed_subcells>;
+    using ImmersedMaskType = ImmersedMask::value_type;
+
+    // Attribute types are restricted to the portable intersection of PNetCDF CDF-5 and ADIOS2 BP5.
+    using OutputAttributeValue = std::variant<
+        std::int8_t, std::uint8_t, std::int16_t, std::uint16_t, std::int32_t, std::uint32_t,
+        std::int64_t, std::uint64_t, float, double, std::string,
+        std::vector<std::int8_t>, std::vector<std::uint8_t>,
+        std::vector<std::int16_t>, std::vector<std::uint16_t>,
+        std::vector<std::int32_t>, std::vector<std::uint32_t>,
+        std::vector<std::int64_t>, std::vector<std::uint64_t>,
+        std::vector<float>, std::vector<double>>;
+
+    struct OutputAttribute {
+      std::string          name;
+      OutputAttributeValue value;
+    };
+
+    static bool is_wall_boundary(std::string const &boundary_condition) {
+      return boundary_condition == "wall_free_slip" || boundary_condition == "wall_frictioned";
+    }
+
+    static bool is_frictioned_wall(std::string const &boundary_condition) {
+      return boundary_condition == "wall_frictioned";
+    }
+
   protected:
 
     // Holds information about a Tracer field registered with the coupler

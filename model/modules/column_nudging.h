@@ -38,12 +38,14 @@ namespace modules {
     // For each specified field, compute the difference between the current column average and the target column average
     //  and adjust the field values accordingly, scaled by dt and time_scale
     void nudge_to_column( core::Coupler &coupler , real dt , real time_scale = 900 ) {
+      using ImmersedMask = core::Coupler::ImmersedMask;
+      using ImmersedMaskType = core::Coupler::ImmersedMaskType;
       using yakl::SimpleBounds;
       int nx   = coupler.get_nx();
       int ny   = coupler.get_ny();
       int nz   = coupler.get_nz();
       auto &dm = coupler.get_data_manager_readwrite();
-      auto immersed = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
+      auto immersed = dm.get<ImmersedMaskType const,3>("immersed_mask");
       // Accumulate desired fields for column averaging for current state
       core::MultiField<real,3> state;
       for (int i=0; i < names.size(); i++) { state.add_field( dm.get<real,3>(names.at(i)) ); }
@@ -52,7 +54,7 @@ namespace modules {
       // Nudge desired fields toward target column averages in fluid cells
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(names.size(),nz,ny,nx) ,
                                               KOKKOS_LAMBDA (int l, int k, int j, int i) {
-        if (core::ImmersedMask1{immersed(k,j,i)}.none()) {
+        if (ImmersedMask{immersed(k,j,i)}.none()) {
           state(l,k,j,i) += dt * ( column(l,k) - state_col_avg(l,k) ) / time_scale;
         }
       });
@@ -69,12 +71,14 @@ namespace modules {
     // This differs from nudge_to_column in that it nudges each cell toward the target column average
     //  rather than the current column average
     void nudge_to_column_strict( core::Coupler &coupler , real dt , real time_scale = 900 ) {
+      using ImmersedMask = core::Coupler::ImmersedMask;
+      using ImmersedMaskType = core::Coupler::ImmersedMaskType;
       using yakl::SimpleBounds;
       int nx   = coupler.get_nx();
       int ny   = coupler.get_ny();
       int nz   = coupler.get_nz();
       auto &dm = coupler.get_data_manager_readwrite();
-      auto immersed = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
+      auto immersed = dm.get<ImmersedMaskType const,3>("immersed_mask");
       // Accumulate desired fields for column averaging for current state
       core::MultiField<real,3> state;
       for (int i=0; i < names.size(); i++) { state.add_field( dm.get<real,3>(names.at(i)) ); }
@@ -82,7 +86,7 @@ namespace modules {
       // Nudge desired fields toward target column averages in fluid cells
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(names.size(),nz,ny,nx) ,
                                               KOKKOS_LAMBDA (int l, int k, int j, int i) {
-        if (core::ImmersedMask1{immersed(k,j,i)}.none()) {
+        if (ImmersedMask{immersed(k,j,i)}.none()) {
           state(l,k,j,i) += dt * ( column(l,k) - state(l,k,j,i) ) / time_scale;
         }
       });

@@ -618,9 +618,9 @@ namespace modules {
       std::string const bc_z1 = coupler.get_option<std::string>("bc_z1");
       std::string const bc_z2 = coupler.get_option<std::string>("bc_z2");
       bool const valid_y = (bc_y1 == "periodic" && bc_y2 == "periodic") ||
-                           (core::is_wall_boundary(bc_y1) && core::is_wall_boundary(bc_y2));
+                           (core::Coupler::is_wall_boundary(bc_y1) && core::Coupler::is_wall_boundary(bc_y2));
       bool const valid_z = (bc_z1 == "periodic" && bc_z2 == "periodic") ||
-                           (core::is_wall_boundary(bc_z1) && core::is_wall_boundary(bc_z2));
+                           (core::Coupler::is_wall_boundary(bc_z1) && core::Coupler::is_wall_boundary(bc_z2));
       if (!valid_y || !valid_z) {
         endrun("Digital-filter turbulent inflow requires periodic or wall boundary pairs");
       }

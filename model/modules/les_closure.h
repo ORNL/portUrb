@@ -53,6 +53,8 @@ namespace modules {
     // This also compute hydrostatic profiles based on initial coupler state so that operations are performed
     //   on perturbation potential temperature rather than full potential temperature
     void init( core::Coupler &coupler ) const {
+      using ImmersedMask = core::Coupler::ImmersedMask;
+      using ImmersedMaskType = core::Coupler::ImmersedMaskType;
       using yakl::SimpleBounds;
       auto nx      = coupler.get_nx  ();     // Local number of cells in the x-direction
       auto ny      = coupler.get_ny  ();     // Local number of cells in the y-direction
@@ -122,14 +124,14 @@ namespace modules {
         }
       });
 
-      dm.register_and_allocate<core::ImmersedMaskType1>("les_closure_immersed_mask_halos",{nz+2*hs,ny+2*hs,nx+2*hs});
-      auto immersed_mask_halos = dm.get<core::ImmersedMaskType1,3>("les_closure_immersed_mask_halos");
-      immersed_mask_halos = core::ImmersedMask1::reset_val;
-      auto immersed_mask = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
+      dm.register_and_allocate<ImmersedMaskType>("les_closure_immersed_mask_halos",{nz+2*hs,ny+2*hs,nx+2*hs});
+      auto immersed_mask_halos = dm.get<ImmersedMaskType,3>("les_closure_immersed_mask_halos");
+      immersed_mask_halos = ImmersedMask::reset_val;
+      auto immersed_mask = dm.get<ImmersedMaskType const,3>("immersed_mask");
       yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny,nx),KOKKOS_LAMBDA(int k,int j,int i) {
         immersed_mask_halos(hs+k,hs+j,hs+i) = immersed_mask(k,j,i);
       });
-      core::MultiField<core::ImmersedMaskType1,3> immersed_fields;
+      core::MultiField<ImmersedMaskType,3> immersed_fields;
       immersed_fields.add_field(immersed_mask_halos);
       coupler.halo_exchange(immersed_fields,hs);
       populate_immersed_boundary_halos(coupler,immersed_mask_halos,hs);
@@ -143,6 +145,8 @@ namespace modules {
     // Applies the LES closure to update the state and tracers in the coupler over the time step dtphys
     // This includes computing fluxes, updating TKE, and applying necessary boundary conditions
     void apply( core::Coupler &coupler , real dtphys ) const {
+      using ImmersedMask = core::Coupler::ImmersedMask;
+      using ImmersedMaskType = core::Coupler::ImmersedMaskType;
       using yakl::SimpleBounds;
       auto nx             = coupler.get_nx();  // Local number of cells in the x-direction
       auto ny             = coupler.get_ny();  // Local number of cells in the y-direction
@@ -157,7 +161,7 @@ namespace modules {
       auto delta_mult     = coupler.get_option<real>("les_closure_delta_multiplier",0.3); // Whether to run in DNS mode (no LES closure)
       auto imm_diff_norm  = coupler.get_option<bool>("les_closure_immersed_diffuse_normal_velocity",true);
       auto &dm            = coupler.get_data_manager_readwrite();               // DataManager for reading/writing variables
-      auto immersed = dm.get<core::ImmersedMaskType1 const,3>("les_closure_immersed_mask_halos");
+      auto immersed = dm.get<ImmersedMaskType const,3>("les_closure_immersed_mask_halos");
       real constexpr Pr = 0.7;  // Prandtl number for SGS diffusivity
       if (! enable_gravity) grav = 0;
 
@@ -230,14 +234,14 @@ namespace modules {
 
       // Compute SGS fluxes in all three directions, looping over cell faces
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx+1) , KOKKOS_LAMBDA (int k, int j, int i) {
-        bool immersed_m = core::ImmersedMask1{immersed(hs+k,hs+j,hs+i-1)}.all();
-        bool immersed_p = core::ImmersedMask1{immersed(hs+k,hs+j,hs+i  )}.all();
+        bool immersed_m = ImmersedMask{immersed(hs+k,hs+j,hs+i-1)}.all();
+        bool immersed_p = ImmersedMask{immersed(hs+k,hs+j,hs+i  )}.all();
         bool immersed_edge = immersed_m || immersed_p;
         int i_fluid = immersed_m ? i : i-1;
-        int jm1 = core::ImmersedMask1{immersed(hs+k  ,hs+j-1,hs+i-1)}.all() || core::ImmersedMask1{immersed(hs+k  ,hs+j-1,hs+i)}.all() ? j : j-1;
-        int km1 = core::ImmersedMask1{immersed(hs+k-1,hs+j  ,hs+i-1)}.all() || core::ImmersedMask1{immersed(hs+k-1,hs+j  ,hs+i)}.all() ? k : k-1;
-        int jp1 = core::ImmersedMask1{immersed(hs+k  ,hs+j+1,hs+i-1)}.all() || core::ImmersedMask1{immersed(hs+k  ,hs+j+1,hs+i)}.all() ? j : j+1;
-        int kp1 = core::ImmersedMask1{immersed(hs+k+1,hs+j  ,hs+i-1)}.all() || core::ImmersedMask1{immersed(hs+k+1,hs+j  ,hs+i)}.all() ? k : k+1;
+        int jm1 = ImmersedMask{immersed(hs+k  ,hs+j-1,hs+i-1)}.all() || ImmersedMask{immersed(hs+k  ,hs+j-1,hs+i)}.all() ? j : j-1;
+        int km1 = ImmersedMask{immersed(hs+k-1,hs+j  ,hs+i-1)}.all() || ImmersedMask{immersed(hs+k-1,hs+j  ,hs+i)}.all() ? k : k-1;
+        int jp1 = ImmersedMask{immersed(hs+k  ,hs+j+1,hs+i-1)}.all() || ImmersedMask{immersed(hs+k  ,hs+j+1,hs+i)}.all() ? j : j+1;
+        int kp1 = ImmersedMask{immersed(hs+k+1,hs+j  ,hs+i-1)}.all() || ImmersedMask{immersed(hs+k+1,hs+j  ,hs+i)}.all() ? k : k+1;
         // Derivatives valid at interface i-1/2
         real dz2 = dz(k) + dz(std::max(0,k-1))/2 + dz(std::min(nz-1,k+1))/2;
         real du_dz = 0.5 * ( (state(idU,hs+kp1,hs+j,hs+i-1)-state(idU,hs+km1,hs+j,hs+i-1))/(dz2 ) +
@@ -260,8 +264,8 @@ namespace modules {
           real theta_pert_fluid = state(idT,hs+k,hs+j,hs+i_fluid);
           theta_m = theta_pert_fluid;
           theta_p = theta_pert_fluid;
-          int km1_fluid = core::ImmersedMask1{immersed(hs+k-1,hs+j,hs+i_fluid)}.all() ? k : k-1;
-          int kp1_fluid = core::ImmersedMask1{immersed(hs+k+1,hs+j,hs+i_fluid)}.all() ? k : k+1;
+          int km1_fluid = ImmersedMask{immersed(hs+k-1,hs+j,hs+i_fluid)}.all() ? k : k-1;
+          int kp1_fluid = ImmersedMask{immersed(hs+k+1,hs+j,hs+i_fluid)}.all() ? k : k+1;
           dt_dz = (state(idT,hs+kp1_fluid,hs+j,hs+i_fluid) -
                    state(idT,hs+km1_fluid,hs+j,hs+i_fluid))/dz2;
         }
@@ -320,14 +324,14 @@ namespace modules {
         }
       });
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny+1,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-        bool immersed_m = core::ImmersedMask1{immersed(hs+k,hs+j-1,hs+i)}.all();
-        bool immersed_p = core::ImmersedMask1{immersed(hs+k,hs+j  ,hs+i)}.all();
+        bool immersed_m = ImmersedMask{immersed(hs+k,hs+j-1,hs+i)}.all();
+        bool immersed_p = ImmersedMask{immersed(hs+k,hs+j  ,hs+i)}.all();
         bool immersed_edge = immersed_m || immersed_p;
         int j_fluid = immersed_m ? j : j-1;
-        int im1 = core::ImmersedMask1{immersed(hs+k  ,hs+j-1,hs+i-1)}.all() || core::ImmersedMask1{immersed(hs+k  ,hs+j,hs+i-1)}.all() ? i : i-1;
-        int km1 = core::ImmersedMask1{immersed(hs+k-1,hs+j-1,hs+i  )}.all() || core::ImmersedMask1{immersed(hs+k-1,hs+j,hs+i  )}.all() ? k : k-1;
-        int ip1 = core::ImmersedMask1{immersed(hs+k  ,hs+j-1,hs+i+1)}.all() || core::ImmersedMask1{immersed(hs+k  ,hs+j,hs+i+1)}.all() ? i : i+1;
-        int kp1 = core::ImmersedMask1{immersed(hs+k+1,hs+j-1,hs+i  )}.all() || core::ImmersedMask1{immersed(hs+k+1,hs+j,hs+i  )}.all() ? k : k+1;
+        int im1 = ImmersedMask{immersed(hs+k  ,hs+j-1,hs+i-1)}.all() || ImmersedMask{immersed(hs+k  ,hs+j,hs+i-1)}.all() ? i : i-1;
+        int km1 = ImmersedMask{immersed(hs+k-1,hs+j-1,hs+i  )}.all() || ImmersedMask{immersed(hs+k-1,hs+j,hs+i  )}.all() ? k : k-1;
+        int ip1 = ImmersedMask{immersed(hs+k  ,hs+j-1,hs+i+1)}.all() || ImmersedMask{immersed(hs+k  ,hs+j,hs+i+1)}.all() ? i : i+1;
+        int kp1 = ImmersedMask{immersed(hs+k+1,hs+j-1,hs+i  )}.all() || ImmersedMask{immersed(hs+k+1,hs+j,hs+i  )}.all() ? k : k+1;
         // Derivatives valid at interface j-1/2
         real dz2 = dz(k) + dz(std::max(0,k-1))/2 + dz(std::min(nz-1,k+1))/2;
         real dv_dz = 0.5 * ( (state(idV,hs+kp1,hs+j-1,hs+i)-state(idV,hs+km1,hs+j-1,hs+i))/(dz2 ) +
@@ -349,8 +353,8 @@ namespace modules {
           real theta_pert_fluid = state(idT,hs+k,hs+j_fluid,hs+i);
           theta_m = theta_pert_fluid;
           theta_p = theta_pert_fluid;
-          int km1_fluid = core::ImmersedMask1{immersed(hs+k-1,hs+j_fluid,hs+i)}.all() ? k : k-1;
-          int kp1_fluid = core::ImmersedMask1{immersed(hs+k+1,hs+j_fluid,hs+i)}.all() ? k : k+1;
+          int km1_fluid = ImmersedMask{immersed(hs+k-1,hs+j_fluid,hs+i)}.all() ? k : k-1;
+          int kp1_fluid = ImmersedMask{immersed(hs+k+1,hs+j_fluid,hs+i)}.all() ? k : k+1;
           dt_dz = (state(idT,hs+kp1_fluid,hs+j_fluid,hs+i) -
                    state(idT,hs+km1_fluid,hs+j_fluid,hs+i))/dz2;
         }
@@ -409,14 +413,14 @@ namespace modules {
         }
       });
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz+1,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-        bool immersed_m = core::ImmersedMask1{immersed(hs+k-1,hs+j,hs+i)}.all();
-        bool immersed_p = core::ImmersedMask1{immersed(hs+k  ,hs+j,hs+i)}.all();
+        bool immersed_m = ImmersedMask{immersed(hs+k-1,hs+j,hs+i)}.all();
+        bool immersed_p = ImmersedMask{immersed(hs+k  ,hs+j,hs+i)}.all();
         bool immersed_edge = immersed_m || immersed_p;
         int k_fluid = immersed_m ? k : k-1;
-        int im1 = core::ImmersedMask1{immersed(hs+k-1,hs+j  ,hs+i-1)}.all() || core::ImmersedMask1{immersed(hs+k,hs+j  ,hs+i-1)}.all() ? i : i-1;
-        int jm1 = core::ImmersedMask1{immersed(hs+k-1,hs+j-1,hs+i  )}.all() || core::ImmersedMask1{immersed(hs+k,hs+j-1,hs+i  )}.all() ? j : j-1;
-        int ip1 = core::ImmersedMask1{immersed(hs+k-1,hs+j  ,hs+i+1)}.all() || core::ImmersedMask1{immersed(hs+k,hs+j  ,hs+i+1)}.all() ? i : i+1;
-        int jp1 = core::ImmersedMask1{immersed(hs+k-1,hs+j+1,hs+i  )}.all() || core::ImmersedMask1{immersed(hs+k,hs+j+1,hs+i  )}.all() ? j : j+1;
+        int im1 = ImmersedMask{immersed(hs+k-1,hs+j  ,hs+i-1)}.all() || ImmersedMask{immersed(hs+k,hs+j  ,hs+i-1)}.all() ? i : i-1;
+        int jm1 = ImmersedMask{immersed(hs+k-1,hs+j-1,hs+i  )}.all() || ImmersedMask{immersed(hs+k,hs+j-1,hs+i  )}.all() ? j : j-1;
+        int ip1 = ImmersedMask{immersed(hs+k-1,hs+j  ,hs+i+1)}.all() || ImmersedMask{immersed(hs+k,hs+j  ,hs+i+1)}.all() ? i : i+1;
+        int jp1 = ImmersedMask{immersed(hs+k-1,hs+j+1,hs+i  )}.all() || ImmersedMask{immersed(hs+k,hs+j+1,hs+i  )}.all() ? j : j+1;
         // Derivatives valid at interface k-1/2
         real dzloc = dz(std::max(0,k-1))/2 + dz(std::min(nz-1,k))/2;
         real du_dx = 0.5 * ( (state(idU,hs+k-1,hs+j,hs+ip1) - state(idU,hs+k-1,hs+j,hs+im1))/(2*dx) +
@@ -507,8 +511,8 @@ namespace modules {
         real rho    = state(idR,hs+k,hs+j,hs+i);
         real K      = tke      (hs+k,hs+j,hs+i);
         real t      = state(idT,hs+k,hs+j,hs+i) + hy_t(hs+k);
-        int km1     = core::ImmersedMask1{immersed(hs+k-1,hs+j,hs+i)}.all() ? k : k-1;
-        int kp1     = core::ImmersedMask1{immersed(hs+k+1,hs+j,hs+i)}.all() ? k : k+1;
+        int km1     = ImmersedMask{immersed(hs+k-1,hs+j,hs+i)}.all() ? k : k-1;
+        int kp1     = ImmersedMask{immersed(hs+k+1,hs+j,hs+i)}.all() ? k : k+1;
         real dt_dz  = ( state(idT,hs+kp1,hs+j,hs+i) - state(idT,hs+km1,hs+j,hs+i) ) / (dz2);
         real dth_dz = (hy_t(hs+k+1)-hy_t(hs+k-1))/(dz2);
         real N      = dt_dz+dth_dz >= 0 ? std::sqrt(grav/t*(dt_dz+dth_dz)) : 0;
@@ -518,7 +522,7 @@ namespace modules {
         real Pr_t   = 0.85;
         // Compute tke cell-averaged source
         tke_source(k,j,i) = 0; // Initialize to zero for accumulation
-        if (core::ImmersedMask1{immersed(hs+k,hs+j,hs+i)}.none()) {
+        if (ImmersedMask{immersed(hs+k,hs+j,hs+i)}.none()) {
           // Buoyancy source
           if (enable_gravity) {
             tke_source(k,j,i) += -(grav*rho*km)/(t*Pr_t)*(dt_dz+dth_dz);
@@ -528,10 +532,10 @@ namespace modules {
           tke_source(k,j,i) -= c_eps*rho*std::pow(K,1.5)/std::max(ell,1.e-10);
           // Shear production
           // Compute indices that do not reach into immersed boundaries
-          int im1 = core::ImmersedMask1{immersed(hs+k,hs+j,hs+i-1)}.all() ? i : i-1;
-          int ip1 = core::ImmersedMask1{immersed(hs+k,hs+j,hs+i+1)}.all() ? i : i+1;
-          int jm1 = core::ImmersedMask1{immersed(hs+k,hs+j-1,hs+i)}.all() ? j : j-1;
-          int jp1 = core::ImmersedMask1{immersed(hs+k,hs+j+1,hs+i)}.all() ? j : j+1;
+          int im1 = ImmersedMask{immersed(hs+k,hs+j,hs+i-1)}.all() ? i : i-1;
+          int ip1 = ImmersedMask{immersed(hs+k,hs+j,hs+i+1)}.all() ? i : i+1;
+          int jm1 = ImmersedMask{immersed(hs+k,hs+j-1,hs+i)}.all() ? j : j-1;
+          int jp1 = ImmersedMask{immersed(hs+k,hs+j+1,hs+i)}.all() ? j : j+1;
           // Compute derivatives
           real du_dx = ( state(idU,hs+k,hs+j,hs+ip1) - state(idU,hs+k,hs+j,hs+im1) ) / (2*dx);
           real dv_dx = ( state(idV,hs+k,hs+j,hs+ip1) - state(idV,hs+k,hs+j,hs+im1) ) / (2*dx);
@@ -597,7 +601,7 @@ namespace modules {
           tracers(tr,hs+k,hs+j,hs+i) *= state(idR,hs+k,hs+j,hs+i);
           tracers(tr,hs+k,hs+j,hs+i) += dtphys * tend_tracer;
         }
-        if (core::ImmersedMask1{immersed(hs+k,hs+j,hs+i)}.all()) {
+        if (ImmersedMask{immersed(hs+k,hs+j,hs+i)}.all()) {
           state(idU,hs+k,hs+j,hs+i) = 0;
           state(idV,hs+k,hs+j,hs+i) = 0;
           state(idW,hs+k,hs+j,hs+i) = 0;
@@ -793,7 +797,7 @@ namespace modules {
           tke(hs+k,hs+j,ii) = tke(hs+k,hs+j,hs+0);
         });
       }
-      if (core::is_wall_boundary(coupler.get_option<std::string>("bc_x1")) && coupler.get_px() == 0) {
+      if (core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_x1")) && coupler.get_px() == 0) {
         yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny+2*hs,hs) ,
                             KOKKOS_LAMBDA (int k, int j, int ii) {
           for (int l=0; l < num_state; l++) {
@@ -815,7 +819,7 @@ namespace modules {
           tke(hs+k,hs+j,hs+nx+ii) = tke(hs+k,hs+j,hs+nx-1);
         });
       }
-      if (core::is_wall_boundary(coupler.get_option<std::string>("bc_x2")) &&
+      if (core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_x2")) &&
           coupler.get_px() == coupler.get_nproc_x()-1) {
         yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny+2*hs,hs) ,
                             KOKKOS_LAMBDA (int k, int j, int ii) {
@@ -839,7 +843,7 @@ namespace modules {
           tke(hs+k,jj,hs+i) = tke(hs+k,hs+0,hs+i);
         });
       }
-      if (core::is_wall_boundary(coupler.get_option<std::string>("bc_y1")) && coupler.get_py() == 0) {
+      if (core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_y1")) && coupler.get_py() == 0) {
         yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,hs,nx+2*hs), KOKKOS_LAMBDA (int k, int jj, int i) {
           for (int l=0; l < num_state  ; l++) state  (l,hs+k,jj,i) = l==idV ? 0 : state(l,hs+k,hs+0,i);
           for (int l=0; l < num_tracers; l++) tracers(l,hs+k,jj,i) = tracers(l,hs+k,hs+0,i);
@@ -856,7 +860,7 @@ namespace modules {
           tke(hs+k,hs+ny+jj,hs+i) = tke(hs+k,hs+ny-1,hs+i);
         });
       }
-      if (core::is_wall_boundary(coupler.get_option<std::string>("bc_y2")) &&
+      if (core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_y2")) &&
           coupler.get_py() == coupler.get_nproc_y()-1) {
         yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,hs,nx+2*hs), KOKKOS_LAMBDA (int k, int jj, int i) {
           for (int l=0; l < num_state  ; l++) state  (l,hs+k,hs+ny+jj,i) = l==idV ? 0 : state(l,hs+k,hs+ny-1,i);
@@ -866,7 +870,7 @@ namespace modules {
       }
 
       // Apply vertical wall conditions at the bottom boundary if desired (zero gradient for all except w-velocity = 0)
-      if (core::is_wall_boundary(coupler.get_option<std::string>("bc_z1"))) {
+      if (core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_z1"))) {
         yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(hs,ny+2*hs,nx+2*hs) ,
                                                 KOKKOS_LAMBDA (int kk, int j, int i) {
           state(idU,kk,j,i) = state(idU,hs+0,j,i);
@@ -904,7 +908,7 @@ namespace modules {
       }
 
       // Apply vertical wall conditions at the top boundary if desired (zero gradient for all except w-velocity = 0)
-      if (core::is_wall_boundary(coupler.get_option<std::string>("bc_z2"))) {
+      if (core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_z2"))) {
         yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(hs,ny+2*hs,nx+2*hs) ,
                                                 KOKKOS_LAMBDA (int kk, int j, int i) {
           state(idU,hs+nz+kk,j,i) = state(idU,hs+nz-1,j,i);

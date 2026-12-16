@@ -127,28 +127,28 @@ namespace modules {
       auto const bc_z2   = coupler.get_option<std::string>("bc_z2");
 
       if (px == 0 && bc_x1 != "periodic") {
-        bool const wall = core::is_wall_boundary(bc_x1);
+        bool const wall = core::Coupler::is_wall_boundary(bc_x1);
         yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<4>(4,nz,ny,hs),
                            KOKKOS_LAMBDA (int l, int k, int j, int ii) {
           fields(l,hs+k,hs+j,hs-1-ii) = wall && l == idRU ? 0 : fields(l,hs+k,hs+j,hs);
         });
       }
       if (px == nproc_x-1 && bc_x2 != "periodic") {
-        bool const wall = core::is_wall_boundary(bc_x2);
+        bool const wall = core::Coupler::is_wall_boundary(bc_x2);
         yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<4>(4,nz,ny,hs),
                            KOKKOS_LAMBDA (int l, int k, int j, int ii) {
           fields(l,hs+k,hs+j,hs+nx+ii) = wall && l == idRU ? 0 : fields(l,hs+k,hs+j,hs+nx-1);
         });
       }
       if (py == 0 && bc_y1 != "periodic") {
-        bool const wall = core::is_wall_boundary(bc_y1);
+        bool const wall = core::Coupler::is_wall_boundary(bc_y1);
         yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<4>(4,nz,hs,nx),
                            KOKKOS_LAMBDA (int l, int k, int jj, int i) {
           fields(l,hs+k,hs-1-jj,hs+i) = wall && l == idRV ? 0 : fields(l,hs+k,hs,hs+i);
         });
       }
       if (py == nproc_y-1 && bc_y2 != "periodic") {
-        bool const wall = core::is_wall_boundary(bc_y2);
+        bool const wall = core::Coupler::is_wall_boundary(bc_y2);
         yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<4>(4,nz,hs,nx),
                            KOKKOS_LAMBDA (int l, int k, int jj, int i) {
           fields(l,hs+k,hs+ny+jj,hs+i) = wall && l == idRV ? 0 : fields(l,hs+k,hs+ny-1,hs+i);
@@ -160,7 +160,7 @@ namespace modules {
           fields(l,kk,hs+j,hs+i) = fields(l,nz+kk,hs+j,hs+i);
         });
       } else {
-        bool const wall = core::is_wall_boundary(bc_z1);
+        bool const wall = core::Coupler::is_wall_boundary(bc_z1);
         yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<4>(4,hs,ny,nx),
                            KOKKOS_LAMBDA (int l, int kk, int j, int i) {
           fields(l,hs-1-kk,hs+j,hs+i) = wall && l == idRW ? 0 : fields(l,hs,hs+j,hs+i);
@@ -172,7 +172,7 @@ namespace modules {
           fields(l,hs+nz+kk,hs+j,hs+i) = fields(l,hs+kk,hs+j,hs+i);
         });
       } else {
-        bool const wall = core::is_wall_boundary(bc_z2);
+        bool const wall = core::Coupler::is_wall_boundary(bc_z2);
         yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<4>(4,hs,ny,nx),
                            KOKKOS_LAMBDA (int l, int kk, int j, int i) {
           fields(l,hs+nz+kk,hs+j,hs+i) = wall && l == idRW ? 0 : fields(l,hs+nz-1,hs+j,hs+i);
@@ -183,6 +183,8 @@ namespace modules {
     static void apply(core::Coupler &coupler, Projection4d const &momentum_in,
                       Projection4d const &momentum_out, real3d const &pressure_io, real dt,
                       AcousticProjectionConfig<FP> const &config) {
+      using ImmersedMask = core::Coupler::ImmersedMask;
+      using ImmersedMaskType = core::Coupler::ImmersedMaskType;
       using yakl::SimpleBounds;
       auto const nx          = coupler.get_nx();
       auto const ny          = coupler.get_ny();
@@ -196,7 +198,7 @@ namespace modules {
       auto const dz          = coupler.get_dz();
       bool const diagnostics = config.diagnostics;
       auto       &dm         = coupler.get_data_manager_readwrite();
-      auto const immersed    = dm.get<core::ImmersedMaskType1 const,3>("dycore_immersed_mask_halos");
+      auto const immersed    = dm.get<ImmersedMaskType const,3>("dycore_immersed_mask_halos");
       auto const rho_h       = dm.get<real const,1>("hy_dens_cells");
       auto const rho_h_edge  = dm.get<real const,1>("hy_dens_edges");
       auto const metjac_edge = dm.get<real const,1>("dycore_metjac_edges");
@@ -228,12 +230,12 @@ namespace modules {
           static_cast<ProjectionScalar>(screening_inv_length_squared_real);
       coupler.set_option<real>("dycore_anelastic_last_screening_inverse_length_squared",
                                screening_inv_length_squared_real);
-      bool const wall_x1 = core::is_wall_boundary(coupler.get_option<std::string>("bc_x1"));
-      bool const wall_x2 = core::is_wall_boundary(coupler.get_option<std::string>("bc_x2"));
-      bool const wall_y1 = core::is_wall_boundary(coupler.get_option<std::string>("bc_y1"));
-      bool const wall_y2 = core::is_wall_boundary(coupler.get_option<std::string>("bc_y2"));
-      bool const wall_z1 = core::is_wall_boundary(coupler.get_option<std::string>("bc_z1"));
-      bool const wall_z2 = core::is_wall_boundary(coupler.get_option<std::string>("bc_z2"));
+      bool const wall_x1 = core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_x1"));
+      bool const wall_x2 = core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_x2"));
+      bool const wall_y1 = core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_y1"));
+      bool const wall_y2 = core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_y2"));
+      bool const wall_z1 = core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_z1"));
+      bool const wall_z2 = core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_z2"));
       auto const px      = coupler.get_px();
       auto const py      = coupler.get_py();
       auto const nproc_x = coupler.get_nproc_x();
@@ -323,14 +325,14 @@ namespace modules {
         SArray<ProjectionScalar,ord> s;
         for (int ii = 0; ii < ord; ii++) s(ii) = candidate(idRU,hs+k,hs+j,i+ii);
         hv_x(k,j,i) = momentum_hvcoef*dx_proj*TransformMatrices::edge_hvder(s);
-        if (core::ImmersedMask1{immersed(hs+k,hs+j,hs+i-1)}.all() || core::ImmersedMask1{immersed(hs+k,hs+j,hs+i)}.all()) hv_x(k,j,i) = 0;
+        if (ImmersedMask{immersed(hs+k,hs+j,hs+i-1)}.all() || ImmersedMask{immersed(hs+k,hs+j,hs+i)}.all()) hv_x(k,j,i) = 0;
         if ((px == 0 && i == 0 && wall_x1) || (px == nproc_x-1 && i == nx && wall_x2)) hv_x(k,j,i) = 0;
       });
       yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<3>(nz,ny+1,nx), KOKKOS_LAMBDA (int k, int j, int i) {
         SArray<ProjectionScalar,ord> s;
         for (int jj = 0; jj < ord; jj++) s(jj) = candidate(idRV,hs+k,j+jj,hs+i);
         hv_y(k,j,i) = momentum_hvcoef*dy_proj*TransformMatrices::edge_hvder(s);
-        if (core::ImmersedMask1{immersed(hs+k,hs+j-1,hs+i)}.all() || core::ImmersedMask1{immersed(hs+k,hs+j,hs+i)}.all()) hv_y(k,j,i) = 0;
+        if (ImmersedMask{immersed(hs+k,hs+j-1,hs+i)}.all() || ImmersedMask{immersed(hs+k,hs+j,hs+i)}.all()) hv_y(k,j,i) = 0;
         if ((py == 0 && j == 0 && wall_y1) || (py == nproc_y-1 && j == ny && wall_y2)) hv_y(k,j,i) = 0;
       });
       yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<3>(nz+1,ny,nx), KOKKOS_LAMBDA (int k, int j, int i) {
@@ -340,7 +342,7 @@ namespace modules {
             static_cast<ProjectionScalar>(dz(std::max(0,k-1))) +
             static_cast<ProjectionScalar>(dz(std::min(nz-1,k))));
         hv_z(k,j,i) = momentum_hvcoef*dzloc*TransformMatrices::edge_hvder(s);
-        if (core::ImmersedMask1{immersed(hs+k-1,hs+j,hs+i)}.all() || core::ImmersedMask1{immersed(hs+k,hs+j,hs+i)}.all()) hv_z(k,j,i) = 0;
+        if (ImmersedMask{immersed(hs+k-1,hs+j,hs+i)}.all() || ImmersedMask{immersed(hs+k,hs+j,hs+i)}.all()) hv_z(k,j,i) = 0;
         if ((k == 0 && wall_z1) || (k == nz && wall_z2)) hv_z(k,j,i) = 0;
       });
       yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<3>(nz,ny,nx), KOKKOS_LAMBDA (int k, int j, int i) {
@@ -369,14 +371,14 @@ namespace modules {
           SArray<ProjectionScalar,ord> s;
           for (int ii = 0; ii < ord; ii++) s(ii) = candidate(idRU,hs+k,hs+j,i+ii);
           ru_x(k,j,i) = static_cast<ProjectionScalar>(rho_h(hs+k))*TransformMatrices::edge_val(s);
-          if (core::ImmersedMask1{immersed(hs+k,hs+j,hs+i-1)}.all() || core::ImmersedMask1{immersed(hs+k,hs+j,hs+i)}.all()) ru_x(k,j,i) = 0;
+          if (ImmersedMask{immersed(hs+k,hs+j,hs+i-1)}.all() || ImmersedMask{immersed(hs+k,hs+j,hs+i)}.all()) ru_x(k,j,i) = 0;
           if ((px == 0 && i == 0 && wall_x1) || (px == nproc_x-1 && i == nx && wall_x2)) ru_x(k,j,i) = 0;
         });
         yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<3>(nz,ny+1,nx), KOKKOS_LAMBDA (int k, int j, int i) {
           SArray<ProjectionScalar,ord> s;
           for (int jj = 0; jj < ord; jj++) s(jj) = candidate(idRV,hs+k,j+jj,hs+i);
           rv_y(k,j,i) = static_cast<ProjectionScalar>(rho_h(hs+k))*TransformMatrices::edge_val(s);
-          if (core::ImmersedMask1{immersed(hs+k,hs+j-1,hs+i)}.all() || core::ImmersedMask1{immersed(hs+k,hs+j,hs+i)}.all()) rv_y(k,j,i) = 0;
+          if (ImmersedMask{immersed(hs+k,hs+j-1,hs+i)}.all() || ImmersedMask{immersed(hs+k,hs+j,hs+i)}.all()) rv_y(k,j,i) = 0;
           if ((py == 0 && j == 0 && wall_y1) || (py == nproc_y-1 && j == ny && wall_y2)) rv_y(k,j,i) = 0;
         });
         yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<3>(nz+1,ny,nx), KOKKOS_LAMBDA (int k, int j, int i) {
@@ -388,7 +390,7 @@ namespace modules {
           }
           rw_z(k,j,i) = static_cast<ProjectionScalar>(rho_h_edge(k))*TransformMatrices::edge_val(s_metric)/
                         static_cast<ProjectionScalar>(metjac_edge(k));
-          if (core::ImmersedMask1{immersed(hs+k-1,hs+j,hs+i)}.all() || core::ImmersedMask1{immersed(hs+k,hs+j,hs+i)}.all()) rw_z(k,j,i) = 0;
+          if (ImmersedMask{immersed(hs+k-1,hs+j,hs+i)}.all() || ImmersedMask{immersed(hs+k,hs+j,hs+i)}.all()) rw_z(k,j,i) = 0;
           if ((k == 0 && wall_z1) || (k == nz && wall_z2)) rw_z(k,j,i) = 0;
         });
       };
@@ -410,12 +412,12 @@ namespace modules {
           SArray<bool,ord> imm;
           for (int ii = 0; ii < ord; ii++) {
             s(ii)   = candidate(idPP,hs+k,hs+j,i+ii);
-            imm(ii) = core::ImmersedMask1{immersed(hs+k,hs+j,i+ii)}.all();
+            imm(ii) = ImmersedMask{immersed(hs+k,hs+j,i+ii)}.all();
           }
           modify_stencil_immersed_der0(s,imm);
           ProjectionScalar const pressure_flux = -dt_proj*TransformMatrices::edge_der(s)*r_dx;
           ru_x(k,j,i) = (add_rhs_flux ? ru_x(k,j,i) : 0)+pressure_flux;
-          if (core::ImmersedMask1{immersed(hs+k,hs+j,hs+i-1)}.all() || core::ImmersedMask1{immersed(hs+k,hs+j,hs+i)}.all()) ru_x(k,j,i) = 0;
+          if (ImmersedMask{immersed(hs+k,hs+j,hs+i-1)}.all() || ImmersedMask{immersed(hs+k,hs+j,hs+i)}.all()) ru_x(k,j,i) = 0;
           if ((px == 0 && i == 0 && wall_x1) || (px == nproc_x-1 && i == nx && wall_x2)) ru_x(k,j,i) = 0;
         });
         yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<3>(nz,ny+1,nx), KOKKOS_LAMBDA (int k, int j, int i) {
@@ -423,12 +425,12 @@ namespace modules {
           SArray<bool,ord> imm;
           for (int jj = 0; jj < ord; jj++) {
             s(jj)   = candidate(idPP,hs+k,j+jj,hs+i);
-            imm(jj) = core::ImmersedMask1{immersed(hs+k,j+jj,hs+i)}.all();
+            imm(jj) = ImmersedMask{immersed(hs+k,j+jj,hs+i)}.all();
           }
           modify_stencil_immersed_der0(s,imm);
           ProjectionScalar const pressure_flux = -dt_proj*TransformMatrices::edge_der(s)*r_dy;
           rv_y(k,j,i) = (add_rhs_flux ? rv_y(k,j,i) : 0)+pressure_flux;
-          if (core::ImmersedMask1{immersed(hs+k,hs+j-1,hs+i)}.all() || core::ImmersedMask1{immersed(hs+k,hs+j,hs+i)}.all()) rv_y(k,j,i) = 0;
+          if (ImmersedMask{immersed(hs+k,hs+j-1,hs+i)}.all() || ImmersedMask{immersed(hs+k,hs+j,hs+i)}.all()) rv_y(k,j,i) = 0;
           if ((py == 0 && j == 0 && wall_y1) || (py == nproc_y-1 && j == ny && wall_y2)) rv_y(k,j,i) = 0;
         });
         yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<3>(nz+1,ny,nx), KOKKOS_LAMBDA (int k, int j, int i) {
@@ -436,13 +438,13 @@ namespace modules {
           SArray<bool,ord> imm;
           for (int kk = 0; kk < ord; kk++) {
             s(kk)   = candidate(idPP,k+kk,hs+j,hs+i);
-            imm(kk) = core::ImmersedMask1{immersed(k+kk,hs+j,hs+i)}.all();
+            imm(kk) = ImmersedMask{immersed(k+kk,hs+j,hs+i)}.all();
           }
           modify_stencil_immersed_der0(s,imm);
           ProjectionScalar const pressure_flux = -dt_proj*TransformMatrices::edge_der(s)/
                                                   static_cast<ProjectionScalar>(metjac_edge(k));
           rw_z(k,j,i) = (add_rhs_flux ? rw_z(k,j,i) : 0)+pressure_flux;
-          if (core::ImmersedMask1{immersed(hs+k-1,hs+j,hs+i)}.all() || core::ImmersedMask1{immersed(hs+k,hs+j,hs+i)}.all()) rw_z(k,j,i) = 0;
+          if (ImmersedMask{immersed(hs+k-1,hs+j,hs+i)}.all() || ImmersedMask{immersed(hs+k,hs+j,hs+i)}.all()) rw_z(k,j,i) = 0;
           if ((k == 0 && wall_z1) || (k == nz && wall_z2)) rw_z(k,j,i) = 0;
         });
       };
@@ -463,13 +465,13 @@ namespace modules {
           SArray<bool,ord> imm;
           for (int ii = 0; ii < ord; ii++) {
             s(ii)   = candidate(idPP,hs+k,hs+j,i+ii);
-            imm(ii) = core::ImmersedMask1{immersed(hs+k,hs+j,i+ii)}.all();
+            imm(ii) = ImmersedMask{immersed(hs+k,hs+j,i+ii)}.all();
           }
           modify_stencil_immersed_der0(s,imm);
           if (add_rhs) pp_x(k,j,i) = TransformMatrices::edge_val(s);
           if (pressure_hv_enabled) {
             hv_x(k,j,i) = pressure_hvcoef*dt_proj*r_dx*TransformMatrices::edge_hvder(s);
-            if (core::ImmersedMask1{immersed(hs+k,hs+j,hs+i-1)}.all() || core::ImmersedMask1{immersed(hs+k,hs+j,hs+i)}.all()) hv_x(k,j,i) = 0;
+            if (ImmersedMask{immersed(hs+k,hs+j,hs+i-1)}.all() || ImmersedMask{immersed(hs+k,hs+j,hs+i)}.all()) hv_x(k,j,i) = 0;
             if ((px == 0 && i == 0 && wall_x1) || (px == nproc_x-1 && i == nx && wall_x2)) hv_x(k,j,i) = 0;
           }
         });
@@ -478,13 +480,13 @@ namespace modules {
           SArray<bool,ord> imm;
           for (int jj = 0; jj < ord; jj++) {
             s(jj)   = candidate(idPP,hs+k,j+jj,hs+i);
-            imm(jj) = core::ImmersedMask1{immersed(hs+k,j+jj,hs+i)}.all();
+            imm(jj) = ImmersedMask{immersed(hs+k,j+jj,hs+i)}.all();
           }
           modify_stencil_immersed_der0(s,imm);
           if (add_rhs) pp_y(k,j,i) = TransformMatrices::edge_val(s);
           if (pressure_hv_enabled) {
             hv_y(k,j,i) = pressure_hvcoef*dt_proj*r_dy*TransformMatrices::edge_hvder(s);
-            if (core::ImmersedMask1{immersed(hs+k,hs+j-1,hs+i)}.all() || core::ImmersedMask1{immersed(hs+k,hs+j,hs+i)}.all()) hv_y(k,j,i) = 0;
+            if (ImmersedMask{immersed(hs+k,hs+j-1,hs+i)}.all() || ImmersedMask{immersed(hs+k,hs+j,hs+i)}.all()) hv_y(k,j,i) = 0;
           }
         });
         yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<3>(nz+1,ny,nx), KOKKOS_LAMBDA (int k, int j, int i) {
@@ -492,7 +494,7 @@ namespace modules {
           SArray<bool,ord> imm;
           for (int kk = 0; kk < ord; kk++) {
             s(kk)   = candidate(idPP,k+kk,hs+j,hs+i);
-            imm(kk) = core::ImmersedMask1{immersed(k+kk,hs+j,hs+i)}.all();
+            imm(kk) = ImmersedMask{immersed(k+kk,hs+j,hs+i)}.all();
           }
           modify_stencil_immersed_der0(s,imm);
           if (add_rhs) {
@@ -507,7 +509,7 @@ namespace modules {
                 static_cast<ProjectionScalar>(dz(std::max(0,k-1))) +
                 static_cast<ProjectionScalar>(dz(std::min(nz-1,k))));
             hv_z(k,j,i) = pressure_hvcoef*dt_proj/dzloc*TransformMatrices::edge_hvder(s);
-            if (core::ImmersedMask1{immersed(hs+k-1,hs+j,hs+i)}.all() || core::ImmersedMask1{immersed(hs+k,hs+j,hs+i)}.all()) hv_z(k,j,i) = 0;
+            if (ImmersedMask{immersed(hs+k-1,hs+j,hs+i)}.all() || ImmersedMask{immersed(hs+k,hs+j,hs+i)}.all()) hv_z(k,j,i) = 0;
             if ((k == 0 && wall_z1) || (k == nz && wall_z2)) hv_z(k,j,i) = 0;
           }
         });
@@ -1125,22 +1127,22 @@ namespace modules {
             std::sqrt(coupler.get_parallel_comm().all_reduce(yakl::intrinsics::sum(norm_work),MPI_SUM));
         yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<3>(nz,ny,nx), KOKKOS_LAMBDA (int k, int j, int i) {
           ProjectionScalar immersed_flux = 0;
-          if (core::ImmersedMask1{immersed(hs+k,hs+j,hs+i)}.all() || core::ImmersedMask1{immersed(hs+k,hs+j,hs+i+1)}.all()) {
+          if (ImmersedMask{immersed(hs+k,hs+j,hs+i)}.all() || ImmersedMask{immersed(hs+k,hs+j,hs+i+1)}.all()) {
             immersed_flux = std::max(immersed_flux,std::abs(ru_x(k,j,i+1)));
           }
-          if (core::ImmersedMask1{immersed(hs+k,hs+j,hs+i-1)}.all() || core::ImmersedMask1{immersed(hs+k,hs+j,hs+i)}.all()) {
+          if (ImmersedMask{immersed(hs+k,hs+j,hs+i-1)}.all() || ImmersedMask{immersed(hs+k,hs+j,hs+i)}.all()) {
             immersed_flux = std::max(immersed_flux,std::abs(ru_x(k,j,i)));
           }
-          if (core::ImmersedMask1{immersed(hs+k,hs+j,hs+i)}.all() || core::ImmersedMask1{immersed(hs+k,hs+j+1,hs+i)}.all()) {
+          if (ImmersedMask{immersed(hs+k,hs+j,hs+i)}.all() || ImmersedMask{immersed(hs+k,hs+j+1,hs+i)}.all()) {
             immersed_flux = std::max(immersed_flux,std::abs(rv_y(k,j+1,i)));
           }
-          if (core::ImmersedMask1{immersed(hs+k,hs+j-1,hs+i)}.all() || core::ImmersedMask1{immersed(hs+k,hs+j,hs+i)}.all()) {
+          if (ImmersedMask{immersed(hs+k,hs+j-1,hs+i)}.all() || ImmersedMask{immersed(hs+k,hs+j,hs+i)}.all()) {
             immersed_flux = std::max(immersed_flux,std::abs(rv_y(k,j,i)));
           }
-          if (core::ImmersedMask1{immersed(hs+k,hs+j,hs+i)}.all() || core::ImmersedMask1{immersed(hs+k+1,hs+j,hs+i)}.all()) {
+          if (ImmersedMask{immersed(hs+k,hs+j,hs+i)}.all() || ImmersedMask{immersed(hs+k+1,hs+j,hs+i)}.all()) {
             immersed_flux = std::max(immersed_flux,std::abs(rw_z(k+1,j,i)));
           }
-          if (core::ImmersedMask1{immersed(hs+k-1,hs+j,hs+i)}.all() || core::ImmersedMask1{immersed(hs+k,hs+j,hs+i)}.all()) {
+          if (ImmersedMask{immersed(hs+k-1,hs+j,hs+i)}.all() || ImmersedMask{immersed(hs+k,hs+j,hs+i)}.all()) {
             immersed_flux = std::max(immersed_flux,std::abs(rw_z(k,j,i)));
           }
           norm_work(k,j,i) = immersed_flux;
@@ -1175,6 +1177,8 @@ namespace modules {
 
 
     static void init(core::Coupler &coupler, AcousticProjectionConfig<FP> const &config) {
+      using ImmersedMask = core::Coupler::ImmersedMask;
+      using ImmersedMaskType = core::Coupler::ImmersedMaskType;
       using yakl::SimpleBounds;
       auto const nx      = coupler.get_nx();
       auto const ny      = coupler.get_ny();
@@ -1195,9 +1199,9 @@ namespace modules {
       // every Runge-Kutta stage avoids rebuilding the mask and performing an extra global reduction.
       dm.register_and_allocate<int>("dycore_anelastic_fluid_mask",{nz,ny,nx});
       auto fluid_mask = dm.get<int,3>("dycore_anelastic_fluid_mask");
-      auto immersed_halos = dm.get<core::ImmersedMaskType1 const,3>("dycore_immersed_mask_halos");
+      auto immersed_halos = dm.get<ImmersedMaskType const,3>("dycore_immersed_mask_halos");
       yakl::parallel_for(YAKL_AUTO_LABEL(), SimpleBounds<3>(nz,ny,nx), KOKKOS_LAMBDA (int k, int j, int i) {
-        fluid_mask(k,j,i) = core::ImmersedMask1{immersed_halos(hs+k,hs+j,hs+i)}.none() ? 1 : 0;
+        fluid_mask(k,j,i) = ImmersedMask{immersed_halos(hs+k,hs+j,hs+i)}.none() ? 1 : 0;
       });
       int const fluid_count = coupler.get_parallel_comm().all_reduce(yakl::intrinsics::sum(fluid_mask),MPI_SUM);
       if (fluid_count == 0) endrun("ERROR: anelastic projection has no fluid cells");
@@ -1270,12 +1274,12 @@ namespace modules {
       bool const periodic_x = coupler.get_option<std::string>("bc_x1") == "periodic";
       bool const periodic_y = coupler.get_option<std::string>("bc_y1") == "periodic";
       bool const periodic_z = coupler.get_option<std::string>("bc_z1") == "periodic";
-      bool const wall_x1 = core::is_wall_boundary(coupler.get_option<std::string>("bc_x1"));
-      bool const wall_x2 = core::is_wall_boundary(coupler.get_option<std::string>("bc_x2"));
-      bool const wall_y1 = core::is_wall_boundary(coupler.get_option<std::string>("bc_y1"));
-      bool const wall_y2 = core::is_wall_boundary(coupler.get_option<std::string>("bc_y2"));
-      bool const wall_z1 = core::is_wall_boundary(coupler.get_option<std::string>("bc_z1"));
-      bool const wall_z2 = core::is_wall_boundary(coupler.get_option<std::string>("bc_z2"));
+      bool const wall_x1 = core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_x1"));
+      bool const wall_x2 = core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_x2"));
+      bool const wall_y1 = core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_y1"));
+      bool const wall_y2 = core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_y2"));
+      bool const wall_z1 = core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_z1"));
+      bool const wall_z2 = core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_z2"));
       int const i_beg_int = static_cast<int>(coupler.get_i_beg());
       int const j_beg_int = static_cast<int>(coupler.get_j_beg());
       int const nx_glob_int = static_cast<int>(nx_glob);
@@ -1298,11 +1302,11 @@ namespace modules {
           for (int ii = 0; ii < ord; ii++) {
             int const i_glob_stencil = map_index(i_beg_int+face+ii-hs,nx_glob_int,periodic_x);
             s(ii) = i_glob_stencil == i_beg_int+i ? 1. : 0.;
-            imm(ii) = core::ImmersedMask1{immersed_halos(hs+k,hs+j,face+ii)}.all();
+            imm(ii) = ImmersedMask{immersed_halos(hs+k,hs+j,face+ii)}.all();
           }
           modify_stencil_immersed_der0(s,imm);
-          bool const closed = core::ImmersedMask1{immersed_halos(hs+k,hs+j,hs+face-1)}.all() ||
-                              core::ImmersedMask1{immersed_halos(hs+k,hs+j,hs+face  )}.all() ||
+          bool const closed = ImmersedMask{immersed_halos(hs+k,hs+j,hs+face-1)}.all() ||
+                              ImmersedMask{immersed_halos(hs+k,hs+j,hs+face  )}.all() ||
                               (px == 0         && face == 0  && wall_x1) ||
                               (px == nproc_x-1 && face == nx && wall_x2);
           if (closed) return ProjectionScalar(0);
@@ -1314,11 +1318,11 @@ namespace modules {
           for (int jj = 0; jj < ord; jj++) {
             int const j_glob_stencil = map_index(j_beg_int+face+jj-hs,ny_glob_int,periodic_y);
             s(jj) = j_glob_stencil == j_beg_int+j ? 1. : 0.;
-            imm(jj) = core::ImmersedMask1{immersed_halos(hs+k,face+jj,hs+i)}.all();
+            imm(jj) = ImmersedMask{immersed_halos(hs+k,face+jj,hs+i)}.all();
           }
           modify_stencil_immersed_der0(s,imm);
-          bool const closed = core::ImmersedMask1{immersed_halos(hs+k,hs+face-1,hs+i)}.all() ||
-                              core::ImmersedMask1{immersed_halos(hs+k,hs+face  ,hs+i)}.all() ||
+          bool const closed = ImmersedMask{immersed_halos(hs+k,hs+face-1,hs+i)}.all() ||
+                              ImmersedMask{immersed_halos(hs+k,hs+face  ,hs+i)}.all() ||
                               (py == 0         && face == 0  && wall_y1) ||
                               (py == nproc_y-1 && face == ny && wall_y2);
           if (closed) return ProjectionScalar(0);
@@ -1330,11 +1334,11 @@ namespace modules {
           for (int kk = 0; kk < ord; kk++) {
             int const k_stencil = map_index(face+kk-hs,nz,periodic_z);
             s(kk) = k_stencil == k ? 1. : 0.;
-            imm(kk) = core::ImmersedMask1{immersed_halos(face+kk,hs+j,hs+i)}.all();
+            imm(kk) = ImmersedMask{immersed_halos(face+kk,hs+j,hs+i)}.all();
           }
           modify_stencil_immersed_der0(s,imm);
-          bool const closed = core::ImmersedMask1{immersed_halos(hs+face-1,hs+j,hs+i)}.all() ||
-                              core::ImmersedMask1{immersed_halos(hs+face  ,hs+j,hs+i)}.all() ||
+          bool const closed = ImmersedMask{immersed_halos(hs+face-1,hs+j,hs+i)}.all() ||
+                              ImmersedMask{immersed_halos(hs+face  ,hs+j,hs+i)}.all() ||
                               (face == 0  && wall_z1) || (face == nz && wall_z2);
           if (closed) return ProjectionScalar(0);
           return hv ? TransformMatrices::edge_hvder(s) : TransformMatrices::edge_der(s);

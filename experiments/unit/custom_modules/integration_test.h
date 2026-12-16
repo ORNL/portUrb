@@ -30,7 +30,8 @@ namespace custom_modules {
     }
 
     void check_immersed_mask_range(real lower, real upper) {
-      auto const immersed = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
+      using ImmersedMaskType = core::Coupler::ImmersedMaskType;
+      auto const immersed = dm.get<ImmersedMaskType const,3>("immersed_mask");
       auto const roughness = dm.get<real const,3>("immersed_roughness");
       bool const physical_shape = immersed.extent(0) == coupler.get_nz() &&
                                   immersed.extent(1) == coupler.get_ny() &&
@@ -152,13 +153,15 @@ namespace custom_modules {
     int                         checks;
 
     real3d immersed_mask_fraction_field() const {
-      auto const mask = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
+      using ImmersedMask = core::Coupler::ImmersedMask;
+      using ImmersedMaskType = core::Coupler::ImmersedMaskType;
+      auto const mask = dm.get<ImmersedMaskType const,3>("immersed_mask");
       real3d fraction("integration_test_immersed_mask_fraction",
                       mask.extent(0), mask.extent(1), mask.extent(2));
       yakl::parallel_for(YAKL_AUTO_LABEL(),
                          yakl::SimpleBounds<3>(mask.extent(0), mask.extent(1), mask.extent(2)),
                          KOKKOS_LAMBDA(int k, int j, int i) {
-        fraction(k,j,i) = core::ImmersedMask1{mask(k,j,i)}.fraction<double>();
+        fraction(k,j,i) = ImmersedMask{mask(k,j,i)}.fraction<double>();
       });
       return fraction;
     }

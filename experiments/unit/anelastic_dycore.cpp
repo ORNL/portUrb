@@ -187,6 +187,8 @@ real run_case(std::string const & name, int flow, bool with_immersed, int n = 8,
               int schwarz_tile = 16, int schwarz_degree = 16, real sound_speed = 0,
               bool check_compression = false, bool stretched_vertical = false,
               bool require_multirank_hierarchy = false) {
+  using ImmersedMask = core::Coupler::ImmersedMask;
+  using ImmersedMaskType = core::Coupler::ImmersedMaskType;
   int const nx = n;
   int const ny = n;
   int const nz = n;
@@ -261,7 +263,7 @@ real run_case(std::string const & name, int flow, bool with_immersed, int n = 8,
   auto v   = dm.get<real,3>("vvel");
   auto w   = dm.get<real,3>("wvel");
   auto q   = dm.get<real,3>("water_vapor");
-  auto imm = dm.get<core::ImmersedMaskType1,3>("immersed_mask");
+  auto imm = dm.get<ImmersedMaskType,3>("immersed_mask");
   auto const dx = coupler.get_dx();
   auto const dy = coupler.get_dy();
   auto const zmid = coupler.get_zmid();
@@ -350,7 +352,7 @@ real run_case(std::string const & name, int flow, bool with_immersed, int n = 8,
   real4d fluid_tracer_tend("anelastic_test_fluid_tracer_tend",1,nz,ny_local,nx_local);
   yakl::parallel_for(YAKL_AUTO_LABEL(), yakl::SimpleBounds<3>(nz,ny_local,nx_local),
                      KOKKOS_LAMBDA (int k, int j, int i) {
-    fluid_tracer_tend(0,k,j,i) = core::ImmersedMask1{imm(k,j,i)}.none() ? tracer_tend(0,k,j,i) : 0;
+    fluid_tracer_tend(0,k,j,i) = ImmersedMask{imm(k,j,i)}.none() ? tracer_tend(0,k,j,i) : 0;
   });
   real const tracer_error = max_abs(coupler,fluid_tracer_tend);
   require(coupler,tracer_error < 2.e-6,name + ": constant tracer mixing ratio was not preserved; max tendency = " +

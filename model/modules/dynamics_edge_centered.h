@@ -501,6 +501,8 @@ namespace modules {
     void enforce_immersed_boundaries( core::Coupler       & coupler ,
                                       real4d        const & state   ,
                                       real4d        const & tracers ) const {
+      using ImmersedMask = core::Coupler::ImmersedMask;
+      using ImmersedMaskType = core::Coupler::ImmersedMaskType;
       #ifdef YAKL_AUTO_PROFILE
         yakl::timer_start("enforce_immersed_boundaries");
       #endif
@@ -512,11 +514,11 @@ namespace modules {
       auto &dm             = coupler.get_data_manager_readonly();          // Get data manager for read-only access
       auto hy_dens_cells   = dm.get<real const,1>("hy_dens_cells" );       // Hydrostatic density
       auto hy_theta_cells  = dm.get<real const,1>("hy_theta_cells");       // Hydrostatic potential temperature
-      auto immersed_mask   = dm.get<core::ImmersedMaskType1 const,3>("dycore_immersed_mask_halos");
+      auto immersed_mask   = dm.get<ImmersedMaskType const,3>("dycore_immersed_mask_halos");
       auto tracer_positive = dm.get<bool const,1>("tracer_positive");      // Whether each tracer is positive definite
 
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-        real mult = core::ImmersedMask1{immersed_mask(hs+k,hs+j,hs+i)}.all() ? 1 : 0;
+        real mult = ImmersedMask{immersed_mask(hs+k,hs+j,hs+i)}.all() ? 1 : 0;
         // TODO: Find a way to calculate drag in here
         // Density
         {
@@ -614,6 +616,8 @@ namespace modules {
                              real                  dt           ,
                              int                   istage       ,
                              int                   icycle       ) const {
+      using ImmersedMask = core::Coupler::ImmersedMask;
+      using ImmersedMaskType = core::Coupler::ImmersedMaskType;
       #ifdef YAKL_AUTO_PROFILE
         yakl::timer_start("compute_tendencies");
       #endif
@@ -637,7 +641,7 @@ namespace modules {
       auto gamma             = coupler.get_option<real>("gamma_d");    // cp_dry / cv_dry (about 1.4)
       auto latitude          = coupler.get_option<real>("latitude",0); // For coriolis
       auto &dm               = coupler.get_data_manager_readonly();    // Grab read-only data manager
-      auto immersed_mask     = dm.get<core::ImmersedMaskType1 const,3>("dycore_immersed_mask_halos");
+      auto immersed_mask     = dm.get<ImmersedMaskType const,3>("dycore_immersed_mask_halos");
       auto immersed_dist     = dm.get<real const,3>("dycore_immersed_distance"); // Distance to the nearest immersed cell
       auto hy_dens_cells     = dm.get<real const,1>("hy_dens_cells"        ); // Hydrostatic density in cells with halos
       auto hy_theta_cells    = dm.get<real const,1>("hy_theta_cells"       ); // Hydrostatic potential temperature in cells with halos
@@ -704,12 +708,12 @@ namespace modules {
       yakl::Array<FLOC ****> flux_z("flux_z",nfields,nz+1,ny,nx);
 
       // Determine if the bottom and top boundaries are solid walls
-      auto wall_x1 = core::is_wall_boundary(coupler.get_option<std::string>("bc_x1"));
-      auto wall_x2 = core::is_wall_boundary(coupler.get_option<std::string>("bc_x2"));
-      auto wall_y1 = core::is_wall_boundary(coupler.get_option<std::string>("bc_y1"));
-      auto wall_y2 = core::is_wall_boundary(coupler.get_option<std::string>("bc_y2"));
-      auto wall_z1 = core::is_wall_boundary(coupler.get_option<std::string>("bc_z1"));
-      auto wall_z2 = core::is_wall_boundary(coupler.get_option<std::string>("bc_z2"));
+      auto wall_x1 = core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_x1"));
+      auto wall_x2 = core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_x2"));
+      auto wall_y1 = core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_y1"));
+      auto wall_y2 = core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_y2"));
+      auto wall_z1 = core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_z1"));
+      auto wall_z2 = core::Coupler::is_wall_boundary(coupler.get_option<std::string>("bc_z2"));
 
       FLOC hvbeta = 0.01;
       FLOC hvcoef = hvbeta/dt/std::pow(2.0,(double)(ord));
@@ -722,7 +726,7 @@ namespace modules {
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx+1) ,
                                                         KOKKOS_LAMBDA (int k, int j, int i) {
         SArray<bool,ord> imm;        // Stencil values for immersed boundary
-        for (int ii = 0; ii < ord; ii++) { imm(ii) = core::ImmersedMask1{immersed_mask(hs+k,hs+j,i+ii)}.all(); }
+        for (int ii = 0; ii < ord; ii++) { imm(ii) = ImmersedMask{immersed_mask(hs+k,hs+j,i+ii)}.all(); }
         FLOC ru;
         for (int l=0; l < nfields; l++) {
           SArray<FLOC,ord> s;          // Stencil values
@@ -745,7 +749,7 @@ namespace modules {
           if        (l==idR) {
             ru  = val + hy_dens_cells(hs+k);
           } else if (l==idU) {
-            if (core::ImmersedMask1{immersed_mask(hs+k,hs+j,hs+i-1)}.all() || core::ImmersedMask1{immersed_mask(hs+k,hs+j,hs+i)}.all()) val = 0;
+            if (ImmersedMask{immersed_mask(hs+k,hs+j,hs+i-1)}.all() || ImmersedMask{immersed_mask(hs+k,hs+j,hs+i)}.all()) val = 0;
             if ((px == 0 && i == 0 && wall_x1) || (px == nproc_x-1 && i == nx && wall_x2)) val = 0;
             ru *= val;
             flux_x(idR,k,j,i) += ru;
@@ -763,7 +767,7 @@ namespace modules {
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny+1,nx) ,
                                                         KOKKOS_LAMBDA (int k, int j, int i) {
         SArray<bool,ord> imm;        // Stencil values for immersed boundary
-        for (int jj = 0; jj < ord; jj++) { imm(jj) = core::ImmersedMask1{immersed_mask(hs+k,j+jj,hs+i)}.all(); }
+        for (int jj = 0; jj < ord; jj++) { imm(jj) = ImmersedMask{immersed_mask(hs+k,j+jj,hs+i)}.all(); }
         FLOC rv;
         int constexpr state_order[num_state] = {idR,idV,idU,idW,idT};
         for (int l_in=0; l_in < nfields; l_in++) {
@@ -787,7 +791,7 @@ namespace modules {
           if        (l==idR) {
             rv  = val + hy_dens_cells(hs+k);
           } else if (l==idV) {
-            if (core::ImmersedMask1{immersed_mask(hs+k,hs+j-1,hs+i)}.all() || core::ImmersedMask1{immersed_mask(hs+k,hs+j,hs+i)}.all()) val = 0;
+            if (ImmersedMask{immersed_mask(hs+k,hs+j-1,hs+i)}.all() || ImmersedMask{immersed_mask(hs+k,hs+j,hs+i)}.all()) val = 0;
             if (py==0         && j==0  && wall_y1) val = 0;
             if (py==nproc_y-1 && j==ny && wall_y2) val = 0;
             rv *= val;
@@ -806,7 +810,7 @@ namespace modules {
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz+1,ny,nx) ,
                                                         KOKKOS_LAMBDA (int k, int j, int i) {
         SArray<bool,ord> imm;        // Stencil values for immersed boundary
-        for (int kk = 0; kk < ord; kk++) { imm(kk) = core::ImmersedMask1{immersed_mask(k+kk,hs+j,hs+i)}.all(); }
+        for (int kk = 0; kk < ord; kk++) { imm(kk) = ImmersedMask{immersed_mask(k+kk,hs+j,hs+i)}.all(); }
         FLOC rw;
         int constexpr state_order[num_state] = {idR,idW,idU,idV,idT};
         for (int l_in=0; l_in < nfields; l_in++) {
@@ -833,7 +837,7 @@ namespace modules {
           if        (l==idR) {
             rw  = val + hy_dens_edges(k);
           } else if (l==idW) {
-            if (core::ImmersedMask1{immersed_mask(hs+k-1,hs+j,hs+i)}.all() || core::ImmersedMask1{immersed_mask(hs+k,hs+j,hs+i)}.all()) val = 0;
+            if (ImmersedMask{immersed_mask(hs+k-1,hs+j,hs+i)}.all() || ImmersedMask{immersed_mask(hs+k,hs+j,hs+i)}.all()) val = 0;
             if (k==0  && wall_z1) val = 0;
             if (k==nz && wall_z2) val = 0;
             rw *= val;
@@ -946,7 +950,7 @@ namespace modules {
                                                   KOKKOS_LAMBDA (int l, int k, int j, int ii) {
             fields(l,hs+k,hs+j,hs-1-ii) = fields(l,hs+k,hs+j,hs+0);
           });
-        } else if (core::is_wall_boundary(bc_x1)) {
+        } else if (core::Coupler::is_wall_boundary(bc_x1)) {
           yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,nz,ny+2*hs,hs) ,
                                                   KOKKOS_LAMBDA (int l, int k, int j, int ii) {
             fields(l,hs+k,j,hs-1-ii) =
@@ -980,7 +984,7 @@ namespace modules {
                                             KOKKOS_LAMBDA (int l, int k, int j, int ii) {
                   fields(l,hs+k,hs+j,hs+nx+ii) = fields(l,hs+k,hs+j,hs+nx-1);
           });
-        } else if (core::is_wall_boundary(bc_x2)) {
+        } else if (core::Coupler::is_wall_boundary(bc_x2)) {
           yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,nz,ny+2*hs,hs) ,
                                                   KOKKOS_LAMBDA (int l, int k, int j, int ii) {
             fields(l,hs+k,j,hs+nx+ii) =
@@ -1014,7 +1018,7 @@ namespace modules {
                                                   KOKKOS_LAMBDA (int l, int k, int jj, int i) {
             fields(l,hs+k,hs-1-jj,hs+i) = fields(l,hs+k,hs+0,hs+i);
           });
-        } else if (core::is_wall_boundary(bc_y1)) {
+        } else if (core::Coupler::is_wall_boundary(bc_y1)) {
           // Zero-gradient tangential extrapolation with zero normal velocity.
           yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,nz,hs,nx+2*hs) ,
                                                   KOKKOS_LAMBDA (int l, int k, int jj, int i) {
@@ -1049,7 +1053,7 @@ namespace modules {
                                                   KOKKOS_LAMBDA (int l, int k, int jj, int i) {
             fields(l,hs+k,hs+ny+jj,hs+i) = fields(l,hs+k,hs+ny-1,hs+i);
           });
-        } else if (core::is_wall_boundary(bc_y2)) {
+        } else if (core::Coupler::is_wall_boundary(bc_y2)) {
           // Zero-gradient tangential extrapolation with zero normal velocity.
           yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,nz,hs,nx+2*hs) ,
                                                   KOKKOS_LAMBDA (int l, int k, int jj, int i) {
@@ -1076,7 +1080,7 @@ namespace modules {
         }
       }
 
-      if (core::is_wall_boundary(bc_z1)) {
+      if (core::Coupler::is_wall_boundary(bc_z1)) {
         // Both wall types are impermeable with zero-gradient tangential extrapolation.
         yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,hs,ny+2*hs,nx+2*hs) ,
                                                 KOKKOS_LAMBDA (int l, int kk, int j, int i) {
@@ -1098,7 +1102,7 @@ namespace modules {
         Kokkos::abort("");
       }
 
-      if (core::is_wall_boundary(bc_z2)) {
+      if (core::Coupler::is_wall_boundary(bc_z2)) {
         // Both wall types are impermeable with zero-gradient tangential extrapolation.
         yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers+1,hs,ny+2*hs,nx+2*hs) ,
                                                 KOKKOS_LAMBDA (int l, int kk, int j, int i) {
@@ -1299,6 +1303,8 @@ namespace modules {
 
     // Refresh the dycore immersed-mask field from the coupler and populate all halo cells.
     void create_immersed_mask_halos(core::Coupler &coupler) const {
+      using ImmersedMask = core::Coupler::ImmersedMask;
+      using ImmersedMaskType = core::Coupler::ImmersedMaskType;
       using yakl::SimpleBounds;
       auto nz     = coupler.get_nz();
       auto ny     = coupler.get_ny();
@@ -1306,19 +1312,19 @@ namespace modules {
       auto &dm    = coupler.get_data_manager_readwrite();
 
       if (! dm.entry_exists("dycore_immersed_mask_halos")) {
-        dm.register_and_allocate<core::ImmersedMaskType1>("dycore_immersed_mask_halos",{nz+2*hs,ny+2*hs,nx+2*hs});
+        dm.register_and_allocate<ImmersedMaskType>("dycore_immersed_mask_halos",{nz+2*hs,ny+2*hs,nx+2*hs});
       }
 
-      auto immersed_mask       = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
-      auto immersed_mask_halos = dm.get<core::ImmersedMaskType1,3>("dycore_immersed_mask_halos");
-      immersed_mask_halos = core::ImmersedMask1::reset_val;
+      auto immersed_mask       = dm.get<ImmersedMaskType const,3>("immersed_mask");
+      auto immersed_mask_halos = dm.get<ImmersedMaskType,3>("dycore_immersed_mask_halos");
+      immersed_mask_halos = ImmersedMask::reset_val;
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) ,
                                               KOKKOS_LAMBDA (int k, int j, int i) {
         immersed_mask_halos(hs+k,hs+j,hs+i) = immersed_mask(k,j,i);
       });
 
       // Exchanging x before y propagates the physical-domain values into the horizontal corner halos.
-      core::MultiField<core::ImmersedMaskType1,3> fields_halos;
+      core::MultiField<ImmersedMaskType,3> fields_halos;
       fields_halos.add_field( immersed_mask_halos );
       coupler.halo_exchange( fields_halos , hs );
       modules::populate_immersed_boundary_halos(coupler,immersed_mask_halos,hs);
@@ -1330,7 +1336,7 @@ namespace modules {
       }
       int constexpr hsnew = 12;
       auto immersed_mask_copy = immersed_mask.createDeviceCopy();
-      core::MultiField<core::ImmersedMaskType1,3> fields;
+      core::MultiField<ImmersedMaskType,3> fields;
       fields.add_field( immersed_mask_copy );
       auto fields_halos_larger = coupler.create_and_exchange_halos( fields , hsnew );
       modules::populate_immersed_boundary_halos(coupler,fields_halos_larger.get_field(0),hsnew);
@@ -1341,7 +1347,7 @@ namespace modules {
         for (int kk=-hsnew; kk <= hsnew; kk++) {
           for (int jj=-hsnew; jj <= hsnew; jj++) {
             for (int ii=-hsnew; ii <= hsnew; ii++) {
-              if (core::ImmersedMask1{fields_halos_larger(0,hsnew+k+kk,hsnew+j+jj,hsnew+i+ii)}.all()) {
+              if (ImmersedMask{fields_halos_larger(0,hsnew+k+kk,hsnew+j+jj,hsnew+i+ii)}.all()) {
                 int distance_loc = std::max(std::abs(kk),std::max(std::abs(jj),std::abs(ii)));
                 distance = std::min(distance,static_cast<real>(std::max(1,distance_loc)));
               }
