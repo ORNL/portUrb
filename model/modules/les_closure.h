@@ -124,6 +124,7 @@ namespace modules {
 
       dm.register_and_allocate<core::ImmersedMaskType1>("les_closure_immersed_mask_halos",{nz+2*hs,ny+2*hs,nx+2*hs});
       auto immersed_mask_halos = dm.get<core::ImmersedMaskType1,3>("les_closure_immersed_mask_halos");
+      immersed_mask_halos = core::ImmersedMask1::reset_val;
       auto immersed_mask = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
       yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny,nx),KOKKOS_LAMBDA(int k,int j,int i) {
         immersed_mask_halos(hs+k,hs+j,hs+i) = immersed_mask(k,j,i);

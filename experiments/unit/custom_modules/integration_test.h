@@ -45,7 +45,7 @@ namespace custom_modules {
           std::cerr << test_name << ": immersed fields must use local physical extents" << std::endl;
         }
       }
-      auto const field = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
+      auto const field = immersed_mask_fraction_field();
       auto const global_min = comm.all_reduce(yakl::intrinsics::minval(field), MPI_MIN);
       auto const global_max = comm.all_reduce(yakl::intrinsics::maxval(field), MPI_MAX);
       check_interval("immersed_mask range", global_min, global_max, lower, upper);
@@ -63,7 +63,7 @@ namespace custom_modules {
     }
 
     void check_immersed_mask_mean(real lower, real upper) {
-      auto const field = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
+      auto const field = immersed_mask_fraction_field();
       auto const global_sum = comm.all_reduce(yakl::intrinsics::sum(field), MPI_SUM);
       auto const global_count = comm.all_reduce(field.size(), MPI_SUM);
       real const global_mean = static_cast<real>(global_sum) / static_cast<real>(global_count);
@@ -92,7 +92,7 @@ namespace custom_modules {
     }
 
     void check_immersed_mask_max(real lower, real upper) {
-      auto const field = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
+      auto const field = immersed_mask_fraction_field();
       auto const global_max = comm.all_reduce(yakl::intrinsics::maxval(field), MPI_MAX);
       check_scalar("immersed_mask maximum", global_max, lower, upper);
     }
@@ -150,6 +150,18 @@ namespace custom_modules {
     core::ParallelComm const    comm;
     bool                        valid;
     int                         checks;
+
+    real3d immersed_mask_fraction_field() const {
+      auto const mask = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
+      real3d fraction("integration_test_immersed_mask_fraction",
+                      mask.extent(0), mask.extent(1), mask.extent(2));
+      yakl::parallel_for(YAKL_AUTO_LABEL(),
+                         yakl::SimpleBounds<3>(mask.extent(0), mask.extent(1), mask.extent(2)),
+                         KOKKOS_LAMBDA(int k, int j, int i) {
+        fraction(k,j,i) = core::ImmersedMask1{mask(k,j,i)}.fraction<double>();
+      });
+      return fraction;
+    }
 
     void check_scalar(std::string const & description, real value, real lower, real upper) {
       checks++;

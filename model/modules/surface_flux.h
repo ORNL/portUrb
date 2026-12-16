@@ -36,6 +36,7 @@ namespace modules {
       auto const immersed_mask = dm.get<core::ImmersedMaskType1 const,3>("immersed_mask");
       auto const roughness = dm.get<real const,3>("immersed_roughness");
       auto immersed_mask_halos = dm.get<core::ImmersedMaskType1,3>("surface_flux_immersed_mask_halos");
+      immersed_mask_halos = core::ImmersedMask1::reset_val;
       auto roughness_halos = dm.get<real,3>("surface_flux_immersed_roughness_halos");
       yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny,nx),KOKKOS_LAMBDA(int k,int j,int i) {
         immersed_mask_halos(hs+k,hs+j,hs+i) = immersed_mask(k,j,i);

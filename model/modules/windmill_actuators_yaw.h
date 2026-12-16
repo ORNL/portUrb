@@ -158,7 +158,6 @@ namespace modules {
         auto zint   = coupler.get_zint();
         auto zmid   = coupler.get_zmid();
         auto myrank = coupler.get_myrank();
-        auto imm    = coupler.get_data_manager_readwrite().get<real,3>("immersed_proportion");
         // bounds of this MPI task's domain
         real dom_x1  = (i_beg+0 )*dx;
         real dom_x2  = (i_beg+nx)*dx;
@@ -212,31 +211,6 @@ namespace modules {
         }
         // Add the turbine
         turbines.push_back(loc);
-        // Add the base to immersed_proportion
-        if (loc.apply_thrust && coupler.get_option<bool>("turbine_immerse_material",false)) {
-          real tower_top      = ref_turbine.hub_height - ref_turbine.hub_flange_height/2;
-          real tower_base_rad = ref_turbine.tower_base_rad;
-          real tower_top_rad  = ref_turbine.tower_top_rad ;
-          int N = 10;
-          yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-            int count = 0;
-            for (int kk=0; kk < N; kk++) {
-              for (int jj=0; jj < N; jj++) {
-                for (int ii=0; ii < N; ii++) {
-                  int x = (i_beg+i)*dx + ii*dx   /(N-1);
-                  int y = (j_beg+j)*dy + jj*dy   /(N-1);
-                  int z = zmid(k)      + kk*dz(k)/(N-1);
-                  auto bx  = base_loc_x;
-                  auto by  = base_loc_y;
-                  auto rad = tower_base_rad + (tower_top_rad-tower_base_rad)*(z/tower_top);
-                  if ( (x-bx)*(x-bx) + (y-by)*(y-by) <= rad*rad  && z <= tower_top ) count++;
-                }
-              }
-            }
-            // Express the base as an immersed boundary
-            imm(k,j,i) += static_cast<real>(count)/(N*N*N);
-          });
-        }
       }
     };
 
@@ -526,45 +500,6 @@ namespace modules {
           F hub_flange_ht       = turbine.ref_turbine.hub_flange_height;
           F max_yaw_speed       = turbine.ref_turbine.max_yaw_speed;
           F decay               = 2*dx/rad; // Length of decay of thrust after the end of the blade radius (relative)
-
-          // First, apply tendencies due to immersed hub & hub flange
-          if (turbine.apply_thrust && coupler.get_option<bool>("turbine_immerse_material",false)) {
-            int constexpr N = 10;
-            F ov = -overhang;
-            F hr =  hub_radius;
-            F fh =  hub_flange_ht;
-            F s0x = base_x - ov*cos_yaw;
-            F s0y = base_y - ov*sin_yaw;
-            F s0z = hub_height;
-            yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-              F imm = 0;
-              for (int kk=0; kk < N; kk++) {
-                for (int jj=0; jj < N; jj++) {
-                  for (int ii=0; ii < N; ii++) {
-                    F x = (i_beg+i)*dx + ii*dx   /(N-1);
-                    F y = (j_beg+j)*dy + jj*dy   /(N-1);
-                    F z = zmid(k)      + kk*dz(k)/(N-1);
-                    // Rotate in (-yaw) direction to compare against vanilla x and y
-                    F cos_nyaw =  cos_yaw;
-                    F sin_nyaw = -sin_yaw;
-                    F xp = cos_nyaw*(x-base_x) - sin_nyaw*(y-base_y);
-                    F yp = sin_nyaw*(x-base_x) + cos_nyaw*(y-base_y);
-                    F zp = (z-hub_height);
-                    // Hub (sphere)
-                    if ( ((x-s0x)*(x-s0x) + (y-s0y)*(y-s0y) + (z-s0z)*(z-s0z) < hr*hr) ||                    // Hub (sphere)
-                         (xp > -ov/2 && xp < ov/2 && yp > -fh/2 && yp < fh/2 && zp > -fh/2 && zp < fh/2) ) { // Hub Flange (hexahedron)
-                      imm += 1;
-                    }
-                  }
-                }
-              }
-              imm /= (N*N*N);
-              F mult = imm*imm*imm*imm*imm;  // imm^5
-              uvel(k,j,i) += (0-uvel(k,j,i))*mult;
-              vvel(k,j,i) += (0-vvel(k,j,i))*mult;
-              wvel(k,j,i) += (0-wvel(k,j,i))*mult;
-            });
-          }
 
           // Zero out disk weights for projection and sampling
           // Compute average winds in a 3-D tet around the turbine hub to compute upstream direction

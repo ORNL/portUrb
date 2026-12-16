@@ -20,7 +20,13 @@
 namespace core {
 
   using ImmersedMask1 = Bitset3D<1,1,1>;
+  using ImmersedMask2 = Bitset3D<2,2,2>;
+  using ImmersedMask3 = Bitset3D<3,3,3>;
+  using ImmersedMask4 = Bitset3D<4,4,4>;
   using ImmersedMaskType1 = ImmersedMask1::value_type;
+  using ImmersedMaskType2 = ImmersedMask2::value_type;
+  using ImmersedMaskType3 = ImmersedMask3::value_type;
+  using ImmersedMaskType4 = ImmersedMask4::value_type;
 
   // Attribute types are restricted to the portable intersection of PNetCDF CDF-5 and ADIOS2 BP5.
   using OutputAttributeValue = std::variant<

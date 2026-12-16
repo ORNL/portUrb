@@ -438,9 +438,11 @@ namespace custom_modules {
     }
     auto const immersed_threshold = coupler.get_option<real>("immersed_threshold",0.5);
     auto immersed_mask = dm.get<core::ImmersedMaskType1,3>("immersed_mask");
+    auto const immersed_val = core::ImmersedMask1::MASK;
+    auto const reset_val = core::ImmersedMask1::reset_val;
     yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny,nx),
                        KOKKOS_LAMBDA(int k,int j,int i) {
-      immersed_mask(k,j,i) = dm_immersed_prop(k,j,i) > immersed_threshold ? 1 : 0;
+      immersed_mask(k,j,i) = dm_immersed_prop(k,j,i) > immersed_threshold ? immersed_val : reset_val;
     });
     dm_immersed_rough.deep_copy_to(dm.get<real,3>("immersed_roughness"));
     coupler.register_output_variable<core::ImmersedMaskType1>("immersed_mask",core::Coupler::DIMS_3D,

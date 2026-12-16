@@ -32,17 +32,25 @@ namespace modules {
     bool const wall_y2 = is_wall(bc_y2);
     bool const wall_z1 = is_wall(bc_z1);
     bool const wall_z2 = is_wall(bc_z2);
+    auto const immersed_val = core::ImmersedMask1::MASK;
+    auto const reset_val = core::ImmersedMask1::reset_val;
+
+    yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(2*hs,ny+2*hs,nx+2*hs),
+                       KOKKOS_LAMBDA(int kk,int j,int i) {
+      int const k = kk < hs ? kk : nz + kk;
+      halos(k,j,i) = reset_val;
+    });
 
     if (px == 0 && bc_x1 != "periodic") {
       yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny+2*hs,hs),
                          KOKKOS_LAMBDA(int k,int j,int ii) {
-        halos(hs+k,j,hs-1-ii) = wall_x1 ? 1 : 0;
+        halos(hs+k,j,hs-1-ii) = wall_x1 ? immersed_val : reset_val;
       });
     }
     if (px == nproc_x-1 && bc_x2 != "periodic") {
       yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny+2*hs,hs),
                          KOKKOS_LAMBDA(int k,int j,int ii) {
-        halos(hs+k,j,hs+nx+ii) = wall_x2 ? 1 : 0;
+        halos(hs+k,j,hs+nx+ii) = wall_x2 ? immersed_val : reset_val;
       });
     }
     if (py == 0 && bc_y1 != "periodic") {
@@ -50,7 +58,7 @@ namespace modules {
                          KOKKOS_LAMBDA(int k,int jj,int i) {
         bool const x_wall = (i < hs && px == 0 && wall_x1) ||
                             (i >= hs+nx && px == nproc_x-1 && wall_x2);
-        halos(hs+k,hs-1-jj,i) = wall_y1 || x_wall ? 1 : 0;
+        halos(hs+k,hs-1-jj,i) = wall_y1 || x_wall ? immersed_val : reset_val;
       });
     }
     if (py == nproc_y-1 && bc_y2 != "periodic") {
@@ -58,7 +66,7 @@ namespace modules {
                          KOKKOS_LAMBDA(int k,int jj,int i) {
         bool const x_wall = (i < hs && px == 0 && wall_x1) ||
                             (i >= hs+nx && px == nproc_x-1 && wall_x2);
-        halos(hs+k,hs+ny+jj,i) = wall_y2 || x_wall ? 1 : 0;
+        halos(hs+k,hs+ny+jj,i) = wall_y2 || x_wall ? immersed_val : reset_val;
       });
     }
 
@@ -71,12 +79,12 @@ namespace modules {
       if (periodic_z1) {
         halos(kk,j,i) = halos(hs+nz-hs+kk,j,i);
       } else {
-        halos(kk,j,i) = wall_z1 || y_wall || x_wall ? 1 : 0;
+        halos(kk,j,i) = wall_z1 || y_wall || x_wall ? immersed_val : reset_val;
       }
       if (periodic_z2) {
         halos(hs+nz+kk,j,i) = halos(hs+kk,j,i);
       } else {
-        halos(hs+nz+kk,j,i) = wall_z2 || y_wall || x_wall ? 1 : 0;
+        halos(hs+nz+kk,j,i) = wall_z2 || y_wall || x_wall ? immersed_val : reset_val;
       }
     });
   }
