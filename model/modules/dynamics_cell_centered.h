@@ -608,77 +608,6 @@ namespace modules {
 
 
 
-    // Once you encounter an immersed boundary, set zero derivative boundary conditions from there out in that direction
-    // stencil  : Stencil array to modify
-    // immersed : Boolean array indicating which points are immersed
-    template <class FP, int ORD>
-    KOKKOS_INLINE_FUNCTION static void modify_stencil_immersed_der0( SArray<FP  ,ORD>       & stencil  ,
-                                                                     SArray<bool,ORD> const & immersed ) {
-      int constexpr hs = (ORD-1)/2; // Halo size
-      // Don't modify the stencils of immersed cells
-      if (! immersed(hs)) {
-        // Move out from the center of the stencil. once you encounter a boundary, enforce zero derivative,
-        //     which is essentially replication of the last in-domain value
-        for (int i2=hs+1; i2<ORD; i2++) {
-          if (immersed(i2)) { for (int i3=i2; i3<ORD; i3++) { stencil(i3) = stencil(i2-1); }; break; }
-        }
-        for (int i2=hs-1; i2>=0 ; i2--) {
-          if (immersed(i2)) { for (int i3=i2; i3>=0 ; i3--) { stencil(i3) = stencil(i2+1); }; break; }
-        }
-      }
-    }
-
-
-
-    template <class FP, int ORD>
-    KOKKOS_INLINE_FUNCTION static void mod_sten_imm_der0_x( SArray<FP                             ,ORD>       & s   , // stencil
-                                                            SArray<core::Coupler::ImmersedMaskType,ORD> const & imm ) {
-      using ImmersedMask = core::Coupler::ImmersedMask;
-      int constexpr hs = (ORD-1)/2; // Halo size
-      int constexpr NS = core::Coupler::immersed_subcells;
-      // Early return for fully fluid stencils
-      bool any_imm = ImmersedMask{imm(0)}.any();
-      for (int i=1; i<ORD; i++) { any_imm |= ImmersedMask{imm(i)}.any(); }
-      if (!any_imm) return;
-      SArray<FP,ORD> snew;
-      snew = 0;
-      snew(hs) = s(hs)*NS*NS; // Initialize the central cell with its original value
-      for (int kk=0; kk<NS; kk++) {
-        for (int jj=0; jj<NS; jj++) {
-          // Right going ray
-          bool imm_hit = ImmersedMask{imm(hs)}.get(kk,jj,NS-1);
-          int  fluid_cell = hs; // Index of the last physical fluid cell
-          for (int i=hs+1; i<ORD; i++) {
-            if (! imm_hit) {
-              bool loc_hit_0 = ImmersedMask{imm(i)}.get(kk,jj,0);
-              bool loc_hit = loc_hit_0;
-              for (int ii=1; ii<NS; ii++) { loc_hit |= ImmersedMask{imm(i)}.get(kk,jj,ii); }
-              imm_hit = loc_hit;
-              fluid_cell = loc_hit_0 ? i-1 : i;
-            }
-            snew(i) += s(imm_hit ? fluid_cell : i);
-          }
-          // Left going ray
-          imm_hit = ImmersedMask{imm(hs)}.get(kk,jj,0);
-          fluid_cell = hs; // Index of the last physical fluid cell
-          for (int i=hs-1; i>=0; i--) {
-            if (! imm_hit) {
-              bool loc_hit_0 = ImmersedMask{imm(i)}.get(kk,jj,NS-1);
-              bool loc_hit = loc_hit_0;
-              for (int ii=NS-2; ii>=0; ii--) { loc_hit |= ImmersedMask{imm(i)}.get(kk,jj,ii); }
-              imm_hit = loc_hit;
-              fluid_cell = loc_hit_0 ? i+1 : i;
-            }
-            snew(i) += s(imm_hit ? fluid_cell : i);
-          }
-        }
-      }
-      FP r_ns_ns = static_cast<FP>(1)/static_cast<FP>(NS*NS);
-      for (int i=0; i < ORD; i++) { s(i) = snew(i)*r_ns_ns; }
-    }
-
-
-
     template <class FP, int ORD>
     KOKKOS_INLINE_FUNCTION static void mod_sten_imm_der0_x( SArray<FP,ORD> & s,
                                                             SArray<core::Coupler::ImmersedMaskType,ORD> const & imm ) {
@@ -970,6 +899,7 @@ namespace modules {
                              int                   icycle       ) const {
       using ImmersedMaskType = core::Coupler::ImmersedMaskType;
       using ImmersedMask = core::Coupler::ImmersedMask;
+      int constexpr NS = core::Coupler::immersed_subcells;
       #ifdef YAKL_AUTO_PROFILE
         yakl::timer_start("compute_tendencies");
       #endif
@@ -1161,14 +1091,14 @@ namespace modules {
 
       // Reconstruct upwind cell-edge pressure and momentum in y-direction
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny+1,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-        SArray<bool,ord> immersed; // Whether a stencil cell is immersed
+        SArray<ImmersedMaskType,ord> immersed; // Whether a stencil cell is immersed
         SArray<FLOC,ord> s;         // Stencil values
 
         // Load the stencils for cell immersion and pressure with the cell left of the edge as the center cell
         for (int jj = 0; jj < ord; jj++) { immersed(jj) = immersed_mask (hs+k,j+jj,hs+i); }
         for (int jj = 0; jj < ord; jj++) { s       (jj) = fields_loc(idP,hs+k,j+jj,hs+i); }
         // Upon encountering an immersed boundary, set zero derivative boundary conditions from there out in that direction
-        mod_sten_imm_der0_x( s , immersed );
+        mod_sten_imm_der0_y( s , immersed );
         FLOC p_L, dummy; // To hold left pressure and dummy right pressure
         if (use_weno || (imm_weno && immersed_dist(k,std::min(ny-1,j),i) <= 6)) {
           Limiter::value_based(s,dummy,p_L,false,false);
@@ -1179,66 +1109,84 @@ namespace modules {
         // Load the stencil for momentum with the cell left of the edge as the center cell
         for (int jj = 0; jj < ord; jj++) { s(jj) = (fields_loc(idR,hs+k,j+jj,hs+i)+hy_dens_cells(hs+k))*
                                                     fields_loc(idV,hs+k,j+jj,hs+i); }
-        mod_sten_imm_val0_x( s , immersed );
+        mod_sten_imm_val0_y( s , immersed );
         // Non-WENO reconstruction of momentum at this edge from the left side
         FLOC rv_L;
         if (use_weno || (imm_weno && immersed_dist(k,std::min(ny-1,j),i) <= 6)) {
           Limiter::value_based(s,dummy,rv_L,ImmersedMask{immersed(hsm1-1)}.any(),ImmersedMask{immersed(hsm1+1)}.any());
+        } else {
+          rv_L = TransformMatrices::sampR(s);
         }
-        else                                                               { rv_L = TransformMatrices::sampR(s);      }
-        if (wall_y1 && py == 0         && j == 0 ) rv_L = 0; // Impose wall boundary condition
-        if (wall_y2 && py == nproc_y-1 && j == ny) rv_L = 0; // Impose wall boundary condition
 
         // Load the stencils for cell immersion and pressure with the cell right of the edge as the center cell
-        for (int jj = 0; jj < ord; jj++) { immersed(jj) = ImmersedMask{immersed_mask (hs+k,j+jj+1,hs+i)}.all(); }
+        for (int jj = 0; jj < ord; jj++) { immersed(jj) = immersed_mask (hs+k,j+jj+1,hs+i); }
         for (int jj = 0; jj < ord; jj++) { s       (jj) = fields_loc(idP,hs+k,j+jj+1,hs+i); }
         // Upon encountering an immersed boundary, set zero derivative boundary conditions from there out in that direction
-        modify_stencil_immersed_der0( s , immersed );
+        mod_sten_imm_der0_y( s , immersed );
         FLOC p_R; // To hold right pressure
-        if (use_weno || (imm_weno && immersed_dist(k,std::min(ny-1,j),i) <= 6)) { Limiter::value_based(s,p_R,dummy,false,false); }
-        else                                                               { p_R = TransformMatrices::sampL(s);      }
+        if (use_weno || (imm_weno && immersed_dist(k,std::min(ny-1,j),i) <= 6)) {
+          Limiter::value_based(s,p_R,dummy,false,false);
+        } else {
+          p_R = TransformMatrices::sampL(s);
+        }
 
         // Load the stencil for momentum with the cell right of the edge as the center cell
         for (int jj = 0; jj < ord; jj++) { s(jj) = (fields_loc(idR,hs+k,j+jj+1,hs+i)+hy_dens_cells(hs+k))*
                                                     fields_loc(idV,hs+k,j+jj+1,hs+i); }
+        mod_sten_imm_val0_y( s , immersed );
         // Non-WENO reconstruction of momentum at this edge from the right side
         FLOC rv_R;
         if (use_weno || (imm_weno && immersed_dist(k,std::min(ny-1,j),i) <= 6)) {
-          Limiter::value_based(s,rv_R,dummy,immersed(hsm1-1),immersed(hsm1+1));
+          Limiter::value_based(s,rv_R,dummy,ImmersedMask{immersed(hsm1-1)}.any(),ImmersedMask{immersed(hsm1+1)}.any());
+        } else {
+          rv_R = TransformMatrices::sampL(s);
         }
-        else                                                               { rv_R = TransformMatrices::sampL(s);      }
-        bool immersed_L = ImmersedMask{immersed_mask(hs+k,hs+j-1,hs+i)}.all();
-        bool immersed_R = ImmersedMask{immersed_mask(hs+k,hs+j  ,hs+i)}.all();
-        if (immersed_L || immersed_R) {
-          rv_L = 0;
-          rv_R = 0;
-          if      (immersed_L && ! immersed_R) p_L = p_R;
-          else if (immersed_R && ! immersed_L) p_R = p_L;
-        }
-        if (wall_y1 && py == 0         && j == 0 ) rv_R = 0; // Impose wall boundary condition
-        if (wall_y2 && py == nproc_y-1 && j == ny) rv_R = 0; // Impose wall boundary condition
+
         // Compute the upwind state of pressure and momentum at this edge
-        p_y (k,j,i) = 0.5f*(p_L  + p_R  - cs*(rv_R-rv_L)   );
-        rv_y(k,j,i) = 0.5f*(rv_L + rv_R -    (p_R -p_L )/cs);
-        if (wall_y1 && py == 0         && j == 0 ) rv_y(k,j,i) = 0; // Impose wall boundary condition
-        if (wall_y2 && py == nproc_y-1 && j == ny) rv_y(k,j,i) = 0; // Impose wall boundary condition
+        real p_upw  = 0.5f*(p_L  + p_R  - cs*(rv_R-rv_L)   );
+        real rv_upw = 0.5f*(rv_L + rv_R -    (p_R -p_L )/cs);
+
+        bool wall_y1_loc = wall_y1 && py == 0         && j == 0 ;
+        bool wall_y2_loc = wall_y2 && py == nproc_y-1 && j == ny;
+        ImmersedMask imm_L{immersed_mask(hs+k,hs+j-1,hs+i)};
+        ImmersedMask imm_R{immersed_mask(hs+k,hs+j  ,hs+i)};
+        FLOC p_upw_corr  = 0;
+        FLOC rv_upw_corr = 0;
+        for (int kk=0; kk < NS; kk++) {
+          for (int ii=0; ii < NS; ii++) {
+            bool imm_L_loc = imm_L.get(kk,NS-1,ii) || wall_y1_loc;
+            bool imm_R_loc = imm_R.get(kk,0   ,ii) || wall_y2_loc;
+            rv_upw_corr += (imm_L_loc || imm_R_loc) ? 0 : rv_upw;
+            if      (imm_L_loc && !imm_R_loc) { p_upw_corr += p_R - cs*rv_R; }
+            else if (imm_R_loc && !imm_L_loc) { p_upw_corr += p_L + cs*rv_L; }
+            else                              { p_upw_corr += p_upw; }
+          }
+        }
+
+        p_y (k,j,i) = p_upw_corr /float(NS*NS);
+        rv_y(k,j,i) = rv_upw_corr/float(NS*NS);
       });
 
       // Reconstruct upwind cell-edge pressure and momentum in z-direction
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz+1,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-        SArray<bool,ord> immersed; // Whether a stencil cell is immersed
+        SArray<ImmersedMaskType,ord> immersed; // Whether a stencil cell is immersed
         SArray<FLOC,ord> s;         // Stencil values
         SArray<FLOC,ord> rho_pert;  // Density perturbation stencil used to construct momentum
 
         // Load the stencils for cell immersion and pressure with the cell left of the edge as the center cell
-        for (int kk = 0; kk < ord; kk++) { immersed(kk) = ImmersedMask{immersed_mask (k+kk,hs+j,hs+i)}.all(); }
+        for (int kk = 0; kk < ord; kk++) { immersed(kk) = immersed_mask (k+kk,hs+j,hs+i); }
         for (int kk = 0; kk < ord; kk++) { s       (kk) = fields_loc(idP,k+kk,hs+j,hs+i); }
         // Upon encountering an immersed boundary, set zero derivative boundary conditions from there out in that direction
-        modify_stencil_immersed_der0( s , immersed );
-        for (int kk = 0; kk < ord; kk++) { s(kk) *= dz(std::max(0,std::min(nz-1,k-hsm1-1+kk)))/dz(std::max(0,k-1)); }
+        mod_sten_imm_der0_z( s , immersed );
+        for (int kk = 0; kk < ord; kk++) {
+          s(kk) *= dz(std::max(0,std::min(nz-1,k-hsm1-1+kk)))/dz(std::max(0,k-1));
+        }
         FLOC p_L, dummy; // To hold left pressure and dummy right pressure
-        if (use_weno || (imm_weno && immersed_dist(std::min(nz-1,k),j,i) <= 6)) { Limiter::value_based(s,dummy,p_L,false,false); }
-        else                                                               { p_L = TransformMatrices::sampR(s);      }
+        if (use_weno || (imm_weno && immersed_dist(std::min(nz-1,k),j,i) <= 6)) {
+          Limiter::value_based(s,dummy,p_L,false,false);
+        } else {
+          p_L = TransformMatrices::sampR(s);
+        }
         p_L /= metjac_edges(1+k-1,1);
 
         // Extend primitive values before constructing momentum so vertical hydrostatic density is retained
@@ -1246,30 +1194,37 @@ namespace modules {
           rho_pert(kk) = fields_loc(idR,k+kk,hs+j,hs+i);
           s       (kk) = fields_loc(idW,k+kk,hs+j,hs+i);
         }
-        modify_stencil_immersed_der0( rho_pert , immersed );
+        mod_sten_imm_der0_z( rho_pert , immersed );
         for (int kk = 0; kk < ord; kk++) { s(kk) *= rho_pert(kk) + hy_dens_cells(k+kk); }
+        mod_sten_imm_val0_z( s , immersed );
         // Multiply by normalized grid spacing to transform into zeta space
-        for (int kk = 0; kk < ord; kk++) { s(kk) *= dz(std::max(0,std::min(nz-1,k-hsm1-1+kk)))/dz(std::max(0,k-1)); }
+        for (int kk = 0; kk < ord; kk++) {
+          s(kk) *= dz(std::max(0,std::min(nz-1,k-hsm1-1+kk)))/dz(std::max(0,k-1));
+        }
         // Non-WENO reconstruction of momentum at this edge from the left side
         FLOC rw_L;
         if (use_weno || (imm_weno && immersed_dist(std::min(nz-1,k),j,i) <= 6)) {
           Limiter::value_based(s,dummy,rw_L,immersed(hsm1-1),immersed(hsm1+1));
+        } else {
+          rw_L = TransformMatrices::sampR(s);
         }
-        else                                                               { rw_L = TransformMatrices::sampR(s);      }
         rw_L /= metjac_edges(1+k-1,1);  // Divide by metric jacobian at this edge to transform to physical space
-        if (wall_z1 && k == 0 ) rw_L = 0; // Impose wall boundary condition
-        if (wall_z2 && k == nz) rw_L = 0; // Impose wall boundary condition
 
         // Load the stencils for cell immersion and pressure with the cell right of the edge as the center cell
-        for (int kk = 0; kk < ord; kk++) { immersed(kk) = ImmersedMask{immersed_mask (k+kk+1,hs+j,hs+i)}.all(); }
+        for (int kk = 0; kk < ord; kk++) { immersed(kk) = immersed_mask (k+kk+1,hs+j,hs+i); }
         for (int kk = 0; kk < ord; kk++) { s       (kk) = fields_loc(idP,k+kk+1,hs+j,hs+i); }
         // Upon encountering an immersed boundary, set zero derivative boundary conditions from there out in that direction
-        modify_stencil_immersed_der0( s , immersed );
+        mod_sten_imm_der0_z( s , immersed );
         // Multiply by normalized grid spacing to transform into zeta space
-        for (int kk = 0; kk < ord; kk++) { s       (kk) *= dz(std::max(0,std::min(nz-1,k-hsm1+kk)))/dz(std::min(nz-1,k)); }
+        for (int kk = 0; kk < ord; kk++) {
+          s(kk) *= dz(std::max(0,std::min(nz-1,k-hsm1+kk)))/dz(std::min(nz-1,k));
+        }
         FLOC p_R; // To hold right pressure
-        if (use_weno || (imm_weno && immersed_dist(std::min(nz-1,k),j,i) <= 6)) { Limiter::value_based(s,p_R,dummy,false,false); }
-        else                                                               { p_R = TransformMatrices::sampL(s);      }
+        if (use_weno || (imm_weno && immersed_dist(std::min(nz-1,k),j,i) <= 6)) {
+          Limiter::value_based(s,p_R,dummy,false,false);
+        } else {
+          p_R = TransformMatrices::sampL(s);
+        }
         p_R /= metjac_edges(1+k,0); // Divide by metric jacobian at this edge to transform to physical space
 
         // Extend primitive values before constructing momentum so vertical hydrostatic density is retained
@@ -1277,32 +1232,45 @@ namespace modules {
           rho_pert(kk) = fields_loc(idR,k+kk+1,hs+j,hs+i);
           s       (kk) = fields_loc(idW,k+kk+1,hs+j,hs+i);
         }
-        modify_stencil_immersed_der0( rho_pert , immersed );
+        mod_sten_imm_der0_z( rho_pert , immersed );
         for (int kk = 0; kk < ord; kk++) { s(kk) *= rho_pert(kk) + hy_dens_cells(k+kk+1); }
+        mod_sten_imm_val0_z( s , immersed );
         // Multiply by normalized grid spacing to transform into zeta space
-        for (int kk = 0; kk < ord; kk++) { s(kk) *= dz(std::max(0,std::min(nz-1,k-hsm1+kk)))/dz(std::min(nz-1,k)); }
+        for (int kk = 0; kk < ord; kk++) {
+          s(kk) *= dz(std::max(0,std::min(nz-1,k-hsm1+kk)))/dz(std::min(nz-1,k));
+        }
         // Non-WENO reconstruction of momentum at this edge from the right side
         FLOC rw_R;
         if (use_weno || (imm_weno && immersed_dist(std::min(nz-1,k),j,i) <= 6)) {
           Limiter::value_based(s,rw_R,dummy,immersed(hsm1-1),immersed(hsm1+1));
+        } else {
+          rw_R = TransformMatrices::sampL(s);
         }
-        else                                                               { rw_R = TransformMatrices::sampL(s);      }
         rw_R /= metjac_edges(1+k,0); // Divide by metric jacobian at this edge to transform to physical space
-        bool immersed_L = ImmersedMask{immersed_mask(hs+k-1,hs+j,hs+i)}.all();
-        bool immersed_R = ImmersedMask{immersed_mask(hs+k  ,hs+j,hs+i)}.all();
-        if (immersed_L || immersed_R) {
-          rw_L = 0;
-          rw_R = 0;
-          if      (immersed_L && ! immersed_R) p_L = p_R;
-          else if (immersed_R && ! immersed_L) p_R = p_L;
-        }
-        if (wall_z1 && k == 0 ) rw_R = 0; // Impose wall boundary condition
-        if (wall_z2 && k == nz) rw_R = 0; // Impose wall boundary condition
+
         // Compute the upwind state of pressure and momentum at this edge
-        p_z (k,j,i) = 0.5f*(p_L  + p_R  - cs*(rw_R-rw_L)   );
-        rw_z(k,j,i) = 0.5f*(rw_L + rw_R -    (p_R -p_L )/cs);
-        if (wall_z1 && k == 0 ) rw_z(k,j,i) = 0; // Impose wall boundary condition
-        if (wall_z2 && k == nz) rw_z(k,j,i) = 0; // Impose wall boundary condition
+        real p_upw = 0.5f*(p_L  + p_R  - cs*(rw_R-rw_L)   );
+        real rw_upw = 0.5f*(rw_L + rw_R -    (p_R -p_L )/cs);
+
+        bool wall_z1_loc = wall_z1 && k == 0 ;
+        bool wall_z2_loc = wall_z2 && k == nz;
+        ImmersedMask imm_L{immersed_mask(hs+k-1,hs+j,hs+i)};
+        ImmersedMask imm_R{immersed_mask(hs+k  ,hs+j,hs+i)};
+        FLOC p_upw_corr  = 0;
+        FLOC rw_upw_corr = 0;
+        for (int jj=0; jj < NS; jj++) {
+          for (int ii=0; ii < NS; ii++) {
+            bool imm_L_loc = imm_L.get(NS-1,jj,ii) || wall_z1_loc;
+            bool imm_R_loc = imm_R.get(0   ,jj,ii) || wall_z2_loc;
+            rw_upw_corr += (imm_L_loc || imm_R_loc) ? 0 : rw_upw;
+            if      (imm_L_loc && !imm_R_loc) { p_upw_corr += p_R - cs*rw_R; }
+            else if (imm_R_loc && !imm_L_loc) { p_upw_corr += p_L + cs*rw_L; }
+            else                              { p_upw_corr += p_upw; }
+          }
+        }
+
+        p_z (k,j,i) = p_upw_corr /float(NS*NS);
+        rw_z(k,j,i) = rw_upw_corr/float(NS*NS);
       });
 
       //////////////////////////////////////////////////////////////////////////////////////////////
@@ -1321,20 +1289,22 @@ namespace modules {
 
       // Reconstruct cell-edge advectively upwind advected quantities and compute total fluxes in x-direction
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx+1) , KOKKOS_LAMBDA (int k, int j, int i) {
-        SArray<bool,ord> immersed; // Whether a stencil cell is immersed
+        SArray<ImmersedMaskType,ord> immersed; // Whether a stencil cell is immersed
         FLOC ru = ru_x(k,j,i);        // Acoustically upwinded momentum in x-direction
         int ind = ru > 0 ? 0 : 1;     // Determine index offset based on flow direction
         // Load the cell immersersion stencil based on upwind offset
-        for (int ii = 0; ii < ord; ii++) { immersed(ii) = ImmersedMask{immersed_mask(hs+k,hs+j,i+ii+ind)}.all(); }
+        for (int ii = 0; ii < ord; ii++) { immersed(ii) = immersed_mask(hs+k,hs+j,i+ii+ind); }
         for (int l=1; l < num_fields; l++) { // Loop over all advected fields except density
           // Gather the stencil values based on upwind offset
           SArray<FLOC,ord> s;
           for (int ii = 0; ii < ord; ii++) { s(ii) = advect_fields(l,hs+k,hs+j,i+ii+ind); }
-          // Extend the last fluid value through immersed portions of the stencil
-          if (l != idU) modify_stencil_immersed_der0( s , immersed );
+          if (l==idU) { mod_sten_imm_val0_x( s , immersed ); }
+          else        { mod_sten_imm_der0_x( s , immersed ); }
           FLOC val_L, val_R;
           if (use_weno || (imm_weno && immersed_dist(k,j,std::min(nx-1,i)) <= 6)) {
-            Limiter::value_based(s,val_L,val_R,l == idU && immersed(hsm1-1),l == idU && immersed(hsm1+1));
+            bool imm_L = (l==idU) && ImmersedMask{immersed(hsm1-1)}.any();
+            bool imm_R = (l==idU) && ImmersedMask{immersed(hsm1+1)}.any();
+            Limiter::value_based(s,val_L,val_R,imm_L,imm_R);
           } else {
             val_L = TransformMatrices::sampL(s);
             val_R = TransformMatrices::sampR(s);
@@ -1349,21 +1319,22 @@ namespace modules {
 
       // Reconstruct cell-edge advectively upwind advected quantities and compute total fluxes in y-direction
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny+1,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-        SArray<bool,ord> immersed; // Whether a stencil cell is immersed
+        SArray<ImmersedMaskType,ord> immersed; // Whether a stencil cell is immersed
         FLOC rv = rv_y(k,j,i);        // Acoustically upwinded momentum in y-direction
-        rv *= (1-static_cast<FLOC>(num_blocked)/(NS*NS));
         int ind = rv > 0 ? 0 : 1;     // Determine index offset based on flow direction
         // Load the cell immersion stencil based on upwind offset
-        for (int jj = 0; jj < ord; jj++) { immersed(jj) = ImmersedMask{immersed_mask(hs+k,j+jj+ind,hs+i)}.all(); }
+        for (int jj = 0; jj < ord; jj++) { immersed(jj) = immersed_mask(hs+k,j+jj+ind,hs+i); }
         for (int l=1; l < num_fields; l++) { // Loop over all advected fields except density
           // Gather the stencil values based on upwind offset
           SArray<FLOC,ord> s;
           for (int jj = 0; jj < ord; jj++) { s(jj) = advect_fields(l,hs+k,j+jj+ind,hs+i); }
-          // Extend the last fluid value through immersed portions of the stencil
-          if (l != idV) modify_stencil_immersed_der0( s , immersed );
+          if (l==idV) { mod_sten_imm_val0_y( s , immersed ); }
+          else        { mod_sten_imm_der0_y( s , immersed ); }
           FLOC val_L, val_R;
           if (use_weno || (imm_weno && immersed_dist(k,std::min(ny-1,j),i) <= 6)) {
-            Limiter::value_based(s,val_L,val_R,l == idV && immersed(hsm1-1),l == idV && immersed(hsm1+1));
+            bool imm_L = (l==idV) && ImmersedMask{immersed(hsm1-1)}.any();
+            bool imm_R = (l==idV) && ImmersedMask{immersed(hsm1+1)}.any();
+            Limiter::value_based(s,val_L,val_R,imm_L,imm_R);
           } else {
             val_L = TransformMatrices::sampL(s);
             val_R = TransformMatrices::sampR(s);
@@ -1378,23 +1349,25 @@ namespace modules {
 
       // Reconstruct cell-edge advectively upwind advected quantities and compute total fluxes in z-direction
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz+1,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-        SArray<bool,ord> immersed; // Whether a stencil cell is immersed
+        SArray<ImmersedMaskType,ord> immersed; // Whether a stencil cell is immersed
         FLOC rw = rw_z(k,j,i);        // Acoustically upwinded momentum in z-direction
         int ind = rw > 0 ? 0 : 1;     // Determine index offset based on flow direction
         // Load the cell immersion stencil based on upwind offset
-        for (int kk = 0; kk < ord; kk++) { immersed(kk) = ImmersedMask{immersed_mask(k+kk+ind,hs+j,hs+i)}.all(); }
+        for (int kk = 0; kk < ord; kk++) { immersed(kk) = immersed_mask(k+kk+ind,hs+j,hs+i); }
         for (int l=1; l < num_fields; l++) { // Loop over all advected fields except density
           // Gather the stencil values based on upwind offset
           SArray<FLOC,ord> s;
           for (int kk = 0; kk < ord; kk++) { s(kk) = advect_fields(l,k+kk+ind,hs+j,hs+i); }
-          // Extend physical values before applying the vertical metric transformation
-          if (l != idW) modify_stencil_immersed_der0( s , immersed );
+          if (l==idW) { mod_sten_imm_val0_z( s , immersed ); }
+          else        { mod_sten_imm_der0_z( s , immersed ); }
           // Multiply by normalized grid spacing to transform into zeta space
           for (int kk = 0; kk < ord; kk++) { s(kk) *= dz(std::max(0,std::min(nz-1,k-hs+ind+kk)))/
                                                       dz(std::max(0,std::min(nz-1,k-1 +ind   ))); }
           FLOC val_L, val_R;
           if (use_weno || (imm_weno && immersed_dist(std::min(nz-1,k),j,i) <= 6)) {
-            Limiter::value_based(s,val_L,val_R,l == idW && immersed(hsm1-1),l == idW && immersed(hsm1+1));
+            bool imm_L = (l==idW) && ImmersedMask{immersed(hsm1-1)}.any();
+            bool imm_R = (l==idW) && ImmersedMask{immersed(hsm1+1)}.any();
+            Limiter::value_based(s,val_L,val_R,imm_L,imm_R);
           } else {
             val_L = TransformMatrices::sampL(s);
             val_R = TransformMatrices::sampR(s);
@@ -1903,7 +1876,7 @@ namespace modules {
         for (int kk=-hsnew; kk <= hsnew; kk++) {
           for (int jj=-hsnew; jj <= hsnew; jj++) {
             for (int ii=-hsnew; ii <= hsnew; ii++) {
-              if (ImmersedMask{fields_halos_larger(0,hsnew+k+kk,hsnew+j+jj,hsnew+i+ii)}.all()) {
+              if (ImmersedMask{fields_halos_larger(0,hsnew+k+kk,hsnew+j+jj,hsnew+i+ii)}.any()) {
                 int distance_loc = std::max(std::abs(kk),std::max(std::abs(jj),std::abs(ii)));
                 distance = std::min(distance,static_cast<real>(std::max(1,distance_loc)));
               }
@@ -2188,7 +2161,7 @@ namespace modules {
       // Call the two lambda functions created above to set up immersed-mask halos,
       //  immersed-distance data, and compute hydrostatic edge values
       create_immersed_mask_halos( coupler );
-      compute_hydrostasis_edges       ( coupler );
+      compute_hydrostasis_edges ( coupler );
 
       // Create an output module to be called during coupler.write_output() to write hydrostatic profiles
       //   and write perturbations of potential temperature, pressure, and density to file
@@ -2270,7 +2243,7 @@ namespace modules {
         nc.read_all(dm.get<real,1>("hy_theta_cells"   ),"hy_theta_cells"   ,{0});
         nc.read_all(dm.get<real,1>("hy_pressure_cells"),"hy_pressure_cells",{0});
         create_immersed_mask_halos( coupler );
-        compute_hydrostasis_edges       ( coupler );
+        compute_hydrostasis_edges ( coupler );
       } );
       #ifdef YAKL_AUTO_PROFILE
         yakl::timer_stop("init");
