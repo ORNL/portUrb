@@ -30,7 +30,7 @@ int main(int argc, char** argv) {
   {
     yakl::timer_start("main");
 
-    bool large = true;
+    bool large = false;
 
     real scale                = large ? 1 : 1./1250.;
     real dx                   = 0.30*scale;

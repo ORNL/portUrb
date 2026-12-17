@@ -613,16 +613,17 @@ namespace modules {
     template <class FP, int ORD>
     KOKKOS_INLINE_FUNCTION static void modify_stencil_immersed_der0( SArray<FP  ,ORD>       & stencil  ,
                                                                      SArray<bool,ORD> const & immersed ) {
-      int constexpr hs = (ORD-1)/2; // Halo size
-      // Don't modify the stencils of immersed cells
-      if (! immersed(hs)) {
-        // Move out from the center of the stencil. once you encounter a boundary, enforce zero derivative,
-        //     which is essentially replication of the last in-domain value
-        for (int i2=hs+1; i2<ORD; i2++) {
-          if (immersed(i2)) { for (int i3=i2; i3<ORD; i3++) { stencil(i3) = stencil(i2-1); }; break; }
+      int constexpr hs = (ORD-1)/2;
+      if (!immersed(hs)) {
+        bool hit = false;
+        for (int i=hs+1; i<ORD; i++) {
+          hit |= immersed(i);
+          stencil(i) = hit ? stencil(i-1) : stencil(i);
         }
-        for (int i2=hs-1; i2>=0 ; i2--) {
-          if (immersed(i2)) { for (int i3=i2; i3>=0 ; i3--) { stencil(i3) = stencil(i2+1); }; break; }
+        hit = false;
+        for (int i=hs-1; i>=0; i--) {
+          hit |= immersed(i);
+          stencil(i) = hit ? stencil(i+1) : stencil(i);
         }
       }
     }
@@ -775,8 +776,11 @@ namespace modules {
         // Upon encountering an immersed boundary, set zero derivative boundary conditions from there out in that direction
         modify_stencil_immersed_der0( s , immersed );
         FLOC p_L, dummy;  // To hold left pressure and dummy right pressure
-        if (use_weno || (imm_weno && immersed_dist(k,j,std::min(nx-1,i)) <= 6)) { Limiter::value_based(s,dummy,p_L,false,false); }
-        else                                                               { p_L = TransformMatrices::sampR(s); }
+        if (use_weno || (imm_weno && immersed_dist(k,j,std::min(nx-1,i)) <= 6)) {
+          Limiter::value_based(s,dummy,p_L,false,false);
+        } else {
+          p_L = TransformMatrices::sampR(s);
+        }
 
         // Load the stencil for momentum with the cell to the left of the edge as the center cell
         for (int ii = 0; ii < ord; ii++) { s(ii) = (fields_loc(idR,hs+k,hs+j,i+ii)+hy_dens_cells(hs+k))*
@@ -785,8 +789,9 @@ namespace modules {
         FLOC ru_L = 0;
         if (use_weno || (imm_weno && immersed_dist(k,j,std::min(nx-1,i)) <= 6)) {
           Limiter::value_based(s,dummy,ru_L,immersed(hsm1-1),immersed(hsm1+1));
+        } else {
+          ru_L = TransformMatrices::sampR(s);
         }
-        else                                                               { ru_L = TransformMatrices::sampR(s); }
 
         // Load the stencils for cell immersion and pressure with the cell to the right of the edge as the center cell
         for (int ii = 0; ii < ord; ii++) { immersed(ii) = immersed_prop (hs+k,hs+j,i+ii+1) > imm_th; }
@@ -794,8 +799,11 @@ namespace modules {
         // Upon encountering an immersed boundary, set zero derivative boundary conditions from there out in that direction
         modify_stencil_immersed_der0( s , immersed );
         FLOC p_R; // To hold right pressure
-        if (use_weno || (imm_weno && immersed_dist(k,j,std::min(nx-1,i)) <= 6)) { Limiter::value_based(s,p_R,dummy,false,false); }
-        else                                                               { p_R = TransformMatrices::sampL(s);      }
+        if (use_weno || (imm_weno && immersed_dist(k,j,std::min(nx-1,i)) <= 6)) {
+          Limiter::value_based(s,p_R,dummy,false,false);
+        } else {
+          p_R = TransformMatrices::sampL(s);
+        }
 
         // Load the stencil for momentum with the cell to the right of the edge as the center cell
         for (int ii = 0; ii < ord; ii++) { s(ii) = (fields_loc(idR,hs+k,hs+j,i+ii+1)+hy_dens_cells(hs+k))*
@@ -804,23 +812,21 @@ namespace modules {
         FLOC ru_R = 0;
         if (use_weno || (imm_weno && immersed_dist(k,j,std::min(nx-1,i)) <= 6)) {
           Limiter::value_based(s,ru_R,dummy,immersed(hsm1-1),immersed(hsm1+1));
+        } else {
+          ru_R = TransformMatrices::sampL(s);
         }
-        else                                                               { ru_R = TransformMatrices::sampL(s);      }
-        bool immersed_L = immersed_prop(hs+k,hs+j,hs+i-1) > imm_th;
-        bool immersed_R = immersed_prop(hs+k,hs+j,hs+i  ) > imm_th;
-        if (immersed_L || immersed_R) {
-          ru_L = 0;
-          ru_R = 0;
-          if      (immersed_L && ! immersed_R) p_L = p_R;
-          else if (immersed_R && ! immersed_L) p_R = p_L;
-        }
+
         // Compute the upwind state of pressure and momentum at this edge
         p_x (k,j,i) = 0.5f*(p_L  + p_R  - cs*(ru_R-ru_L)   );
         ru_x(k,j,i) = 0.5f*(ru_L + ru_R -    (p_R -p_L )/cs);
-        if ((px == 0 && i == 0 && wall_x1) || (px == nproc_x-1 && i == nx && wall_x2)) {
-          ru_x(k,j,i) = 0;
-        }
-      });
+
+        // Correct the fluxes at immersed boundaries
+        bool immersed_L = (immersed_prop(hs+k,hs+j,hs+i-1) > imm_th) || (px == 0         && i == 0  && wall_x1);
+        bool immersed_R = (immersed_prop(hs+k,hs+j,hs+i  ) > imm_th) || (px == nproc_x-1 && i == nx && wall_x2);
+        if (immersed_L || immersed_R) ru_x(k,j,i) = 0;
+        if      (immersed_L && !immersed_R) { p_x(k,j,i) = p_R - cs*ru_R; }
+        else if (immersed_R && !immersed_L) { p_x(k,j,i) = p_L + cs*ru_L; }
+        });
 
       // Reconstruct upwind cell-edge pressure and momentum in y-direction
       yakl::autotune::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny+1,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
@@ -833,8 +839,11 @@ namespace modules {
         // Upon encountering an immersed boundary, set zero derivative boundary conditions from there out in that direction
         modify_stencil_immersed_der0( s , immersed );
         FLOC p_L, dummy; // To hold left pressure and dummy right pressure
-        if (use_weno || (imm_weno && immersed_dist(k,std::min(ny-1,j),i) <= 6)) { Limiter::value_based(s,dummy,p_L,false,false); }
-        else                                                               { p_L = TransformMatrices::sampR(s);      }
+        if (use_weno || (imm_weno && immersed_dist(k,std::min(ny-1,j),i) <= 6)) {
+          Limiter::value_based(s,dummy,p_L,false,false);
+        } else {
+          p_L = TransformMatrices::sampR(s);
+        }
 
         // Load the stencil for momentum with the cell left of the edge as the center cell
         for (int jj = 0; jj < ord; jj++) { s(jj) = (fields_loc(idR,hs+k,j+jj,hs+i)+hy_dens_cells(hs+k))*
@@ -843,10 +852,9 @@ namespace modules {
         FLOC rv_L;
         if (use_weno || (imm_weno && immersed_dist(k,std::min(ny-1,j),i) <= 6)) {
           Limiter::value_based(s,dummy,rv_L,immersed(hsm1-1),immersed(hsm1+1));
+        } else {
+          rv_L = TransformMatrices::sampR(s);
         }
-        else                                                               { rv_L = TransformMatrices::sampR(s);      }
-        if (wall_y1 && py == 0         && j == 0 ) rv_L = 0; // Impose wall boundary condition
-        if (wall_y2 && py == nproc_y-1 && j == ny) rv_L = 0; // Impose wall boundary condition
 
         // Load the stencils for cell immersion and pressure with the cell right of the edge as the center cell
         for (int jj = 0; jj < ord; jj++) { immersed(jj) = immersed_prop (hs+k,j+jj+1,hs+i) > imm_th; }
@@ -854,8 +862,11 @@ namespace modules {
         // Upon encountering an immersed boundary, set zero derivative boundary conditions from there out in that direction
         modify_stencil_immersed_der0( s , immersed );
         FLOC p_R; // To hold right pressure
-        if (use_weno || (imm_weno && immersed_dist(k,std::min(ny-1,j),i) <= 6)) { Limiter::value_based(s,p_R,dummy,false,false); }
-        else                                                               { p_R = TransformMatrices::sampL(s);      }
+        if (use_weno || (imm_weno && immersed_dist(k,std::min(ny-1,j),i) <= 6)) {
+          Limiter::value_based(s,p_R,dummy,false,false);
+        } else {
+          p_R = TransformMatrices::sampL(s);
+        }
 
         // Load the stencil for momentum with the cell right of the edge as the center cell
         for (int jj = 0; jj < ord; jj++) { s(jj) = (fields_loc(idR,hs+k,j+jj+1,hs+i)+hy_dens_cells(hs+k))*
@@ -864,23 +875,20 @@ namespace modules {
         FLOC rv_R;
         if (use_weno || (imm_weno && immersed_dist(k,std::min(ny-1,j),i) <= 6)) {
           Limiter::value_based(s,rv_R,dummy,immersed(hsm1-1),immersed(hsm1+1));
+        } else {
+          rv_R = TransformMatrices::sampL(s);
         }
-        else                                                               { rv_R = TransformMatrices::sampL(s);      }
-        bool immersed_L = immersed_prop(hs+k,hs+j-1,hs+i) > imm_th;
-        bool immersed_R = immersed_prop(hs+k,hs+j  ,hs+i) > imm_th;
-        if (immersed_L || immersed_R) {
-          rv_L = 0;
-          rv_R = 0;
-          if      (immersed_L && ! immersed_R) p_L = p_R;
-          else if (immersed_R && ! immersed_L) p_R = p_L;
-        }
-        if (wall_y1 && py == 0         && j == 0 ) rv_R = 0; // Impose wall boundary condition
-        if (wall_y2 && py == nproc_y-1 && j == ny) rv_R = 0; // Impose wall boundary condition
+
         // Compute the upwind state of pressure and momentum at this edge
         p_y (k,j,i) = 0.5f*(p_L  + p_R  - cs*(rv_R-rv_L)   );
         rv_y(k,j,i) = 0.5f*(rv_L + rv_R -    (p_R -p_L )/cs);
-        if (wall_y1 && py == 0         && j == 0 ) rv_y(k,j,i) = 0; // Impose wall boundary condition
-        if (wall_y2 && py == nproc_y-1 && j == ny) rv_y(k,j,i) = 0; // Impose wall boundary condition
+
+        // Correct the fluxes at immersed boundaries
+        bool immersed_L = (immersed_prop(hs+k,hs+j-1,hs+i) > imm_th) || (wall_y1 && py == 0         && j == 0 );
+        bool immersed_R = (immersed_prop(hs+k,hs+j  ,hs+i) > imm_th) || (wall_y2 && py == nproc_y-1 && j == ny);
+        if (immersed_L || immersed_R) rv_y(k,j,i) = 0;
+        if      (immersed_L && !immersed_R) { p_y(k,j,i) = p_R - cs*rv_R; }
+        else if (immersed_R && !immersed_L) { p_y(k,j,i) = p_L + cs*rv_L; }
       });
 
       // Reconstruct upwind cell-edge pressure and momentum in z-direction
@@ -896,8 +904,11 @@ namespace modules {
         modify_stencil_immersed_der0( s , immersed );
         for (int kk = 0; kk < ord; kk++) { s(kk) *= dz(std::max(0,std::min(nz-1,k-hsm1-1+kk)))/dz(std::max(0,k-1)); }
         FLOC p_L, dummy; // To hold left pressure and dummy right pressure
-        if (use_weno || (imm_weno && immersed_dist(std::min(nz-1,k),j,i) <= 6)) { Limiter::value_based(s,dummy,p_L,false,false); }
-        else                                                               { p_L = TransformMatrices::sampR(s);      }
+        if (use_weno || (imm_weno && immersed_dist(std::min(nz-1,k),j,i) <= 6)) {
+          Limiter::value_based(s,dummy,p_L,false,false);
+        } else {
+          p_L = TransformMatrices::sampR(s);
+        }
         p_L /= metjac_edges(1+k-1,1);
 
         // Extend primitive values before constructing momentum so vertical hydrostatic density is retained
@@ -913,11 +924,10 @@ namespace modules {
         FLOC rw_L;
         if (use_weno || (imm_weno && immersed_dist(std::min(nz-1,k),j,i) <= 6)) {
           Limiter::value_based(s,dummy,rw_L,immersed(hsm1-1),immersed(hsm1+1));
+        } else {
+          rw_L = TransformMatrices::sampR(s);
         }
-        else                                                               { rw_L = TransformMatrices::sampR(s);      }
         rw_L /= metjac_edges(1+k-1,1);  // Divide by metric jacobian at this edge to transform to physical space
-        if (wall_z1 && k == 0 ) rw_L = 0; // Impose wall boundary condition
-        if (wall_z2 && k == nz) rw_L = 0; // Impose wall boundary condition
 
         // Load the stencils for cell immersion and pressure with the cell right of the edge as the center cell
         for (int kk = 0; kk < ord; kk++) { immersed(kk) = immersed_prop (k+kk+1,hs+j,hs+i) > imm_th; }
@@ -927,8 +937,11 @@ namespace modules {
         // Multiply by normalized grid spacing to transform into zeta space
         for (int kk = 0; kk < ord; kk++) { s       (kk) *= dz(std::max(0,std::min(nz-1,k-hsm1+kk)))/dz(std::min(nz-1,k)); }
         FLOC p_R; // To hold right pressure
-        if (use_weno || (imm_weno && immersed_dist(std::min(nz-1,k),j,i) <= 6)) { Limiter::value_based(s,p_R,dummy,false,false); }
-        else                                                               { p_R = TransformMatrices::sampL(s);      }
+        if (use_weno || (imm_weno && immersed_dist(std::min(nz-1,k),j,i) <= 6)) {
+          Limiter::value_based(s,p_R,dummy,false,false);
+        } else {
+          p_R = TransformMatrices::sampL(s);
+        }
         p_R /= metjac_edges(1+k,0); // Divide by metric jacobian at this edge to transform to physical space
 
         // Extend primitive values before constructing momentum so vertical hydrostatic density is retained
@@ -944,24 +957,20 @@ namespace modules {
         FLOC rw_R;
         if (use_weno || (imm_weno && immersed_dist(std::min(nz-1,k),j,i) <= 6)) {
           Limiter::value_based(s,rw_R,dummy,immersed(hsm1-1),immersed(hsm1+1));
+        } else {
+          rw_R = TransformMatrices::sampL(s);
         }
-        else                                                               { rw_R = TransformMatrices::sampL(s);      }
         rw_R /= metjac_edges(1+k,0); // Divide by metric jacobian at this edge to transform to physical space
-        bool immersed_L = immersed_prop(hs+k-1,hs+j,hs+i) > imm_th;
-        bool immersed_R = immersed_prop(hs+k  ,hs+j,hs+i) > imm_th;
-        if (immersed_L || immersed_R) {
-          rw_L = 0;
-          rw_R = 0;
-          if      (immersed_L && ! immersed_R) p_L = p_R;
-          else if (immersed_R && ! immersed_L) p_R = p_L;
-        }
-        if (wall_z1 && k == 0 ) rw_R = 0; // Impose wall boundary condition
-        if (wall_z2 && k == nz) rw_R = 0; // Impose wall boundary condition
+
         // Compute the upwind state of pressure and momentum at this edge
         p_z (k,j,i) = 0.5f*(p_L  + p_R  - cs*(rw_R-rw_L)   );
         rw_z(k,j,i) = 0.5f*(rw_L + rw_R -    (p_R -p_L )/cs);
-        if (wall_z1 && k == 0 ) rw_z(k,j,i) = 0; // Impose wall boundary condition
-        if (wall_z2 && k == nz) rw_z(k,j,i) = 0; // Impose wall boundary condition
+
+        bool immersed_L = (immersed_prop(hs+k-1,hs+j,hs+i) > imm_th) || (wall_z1 && k == 0 );
+        bool immersed_R = (immersed_prop(hs+k  ,hs+j,hs+i) > imm_th) || (wall_z2 && k == nz);
+        if (immersed_L || immersed_R) rw_z(k,j,i) = 0;
+        if      (immersed_L && !immersed_R) { p_z(k,j,i) = p_R - cs*rw_R; }
+        else if (immersed_R && !immersed_L) { p_z(k,j,i) = p_L + cs*rw_L; }
       });
 
       //////////////////////////////////////////////////////////////////////////////////////////////
