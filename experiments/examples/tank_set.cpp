@@ -30,7 +30,7 @@ int main(int argc, char** argv) {
   {
     yakl::timer_start("main");
 
-    bool large = true;
+    bool large = false;
 
     real scale                = large ? 1 : 1./1250.;
     real dx                   = 0.30*scale;
@@ -206,7 +206,7 @@ int main(int argc, char** argv) {
         coupler.run_module( [&] (Coupler &c) { edge_sponge1.apply      (c,0,0.1,0,0);   } , "edge_sponge1"  );
         coupler.run_module( [&] (Coupler &c) { inflow.apply(c,dycore,dt); } , "digital_filter_inflow" );
         coupler.run_module( [&] (Coupler &c) { dycore.time_step        (c,dt); } , "dycore"         );
-        coupler.run_module( [&] (Coupler &c) { sfc_flux.apply          (c,dt); } , "surface_fluxes" );
+        // coupler.run_module( [&] (Coupler &c) { sfc_flux.apply          (c,dt); } , "surface_fluxes" );
         // coupler.run_module( [&] (Coupler &c) { les_closure.apply       (c,dt); } , "les_closure"    );
         if (large) {
           coupler.run_module( [&] (Coupler &c) { modules::sponge_layer_w(c,dt,0.25*xlen/u0,0.05); } , "sponge" );

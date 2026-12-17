@@ -27,6 +27,8 @@ namespace core {
     using                       value_type = typename BitSetType<SIZE>::type;
     size_t     static constexpr WORD_BITS  = sizeof(value_type) * 8;
     value_type static constexpr MASK       = (SIZE==WORD_BITS) ? ~value_type{0} : (value_type{1} << SIZE) - 1;
+    value_type static constexpr full_val   = MASK;
+    value_type static constexpr zero_val   = value_type{0};
     value_type static constexpr reset_val  = value_type{0};
     private:
     value_type mutable data;
@@ -72,6 +74,11 @@ namespace core {
 
     KOKKOS_INLINE_FUNCTION void reset() const {
       data = reset_val;
+    }
+
+    KOKKOS_INLINE_FUNCTION void set_all(bool value) const {
+      if (value) data = MASK;
+      else       data = reset_val;
     }
 
     KOKKOS_INLINE_FUNCTION bool any() const {

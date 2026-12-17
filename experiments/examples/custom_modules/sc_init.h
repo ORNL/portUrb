@@ -15,6 +15,7 @@ namespace custom_modules {
     using ImmersedMask = core::Coupler::ImmersedMask;
     using ImmersedMaskType = core::Coupler::ImmersedMaskType;
     using yakl::SimpleBounds;
+    int constexpr NS = core::Coupler::immersed_subcells;
     // Grid and variable parameters
     auto nx        = coupler.get_nx();
     auto ny        = coupler.get_ny();
@@ -47,6 +48,7 @@ namespace custom_modules {
     real kappa_d = coupler.get_option<real>( "kappa_d" , R_d/cp_d                          );
     real cv_v    = coupler.get_option<real>( "cv_v"    , cp_v-R_v                          );
     real C0      = coupler.get_option<real>( "C0"      , pow(R_d*pow(p0,-kappa_d),gamma_d) );
+    real immersed_threshold = coupler.get_option<real>( "immersed_threshold" , 0.5 );
     if (! coupler.option_exists("R_d"    )) coupler.set_option<real>("R_d"    ,R_d    );
     if (! coupler.option_exists("cp_d"   )) coupler.set_option<real>("cp_d"   ,cp_d   );
     if (! coupler.option_exists("R_v"    )) coupler.set_option<real>("R_v"    ,R_v    );
@@ -88,9 +90,12 @@ namespace custom_modules {
     auto dm_temp           = dm.get<real,3>("temperature"        );
     real3d dm_rho_v;
     if (water_vapor_exists) dm_rho_v = dm.get<real,3>("water_vapor");
-    real3d dm_immersed_prop("immersed_proportion_init",nz,ny,nx);
+    if (!dm.entry_exists("immersed_mask")) {
+      dm.register_and_allocate<ImmersedMaskType>("immersed_mask",{nz,ny,nx});
+    }
+    auto dm_immersed_mask = dm.get<ImmersedMaskType,3>("immersed_mask");
+    dm_immersed_mask = 0;
     real3d dm_immersed_rough("immersed_roughness_init",nz,ny,nx);
-    dm_immersed_prop  = 0;
     dm_immersed_rough = roughness;
     if (water_vapor_exists) dm_rho_v = 0;
     // Quadrature parameters
@@ -121,13 +126,12 @@ namespace custom_modules {
       real yr = ylen/8;
       real z2 = zlen/4;
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-        dm_rho_d        (k,j,i) = 0;
-        dm_uvel         (k,j,i) = 0;
-        dm_vvel         (k,j,i) = 0;
-        dm_wvel         (k,j,i) = 0;
-        dm_temp         (k,j,i) = 0;
-        if (water_vapor_exists) dm_rho_v        (k,j,i) = 0;
-        dm_immersed_prop(k,j,i) = 0;
+        dm_rho_d(k,j,i) = 0;
+        dm_uvel (k,j,i) = 0;
+        dm_vvel (k,j,i) = 0;
+        dm_wvel (k,j,i) = 0;
+        dm_temp (k,j,i) = 0;
+        if (water_vapor_exists) dm_rho_v(k,j,i) = 0;
         for (int kk=0; kk<nqpoints; kk++) {
           for (int jj=0; jj<nqpoints; jj++) {
             for (int ii=0; ii<nqpoints; ii++) {
@@ -145,17 +149,39 @@ namespace custom_modules {
               real T         = p/(rho*R_d);
               real rho_v     = 0;
               real wt        = qweights(kk)*qweights(jj)*qweights(ii);
-              bool imm       = x >= x0-xr && x <= x0+xr && y >= y0-yr && y <= y0+yr && z <= z2;
-              dm_immersed_prop(k,j,i) += (imm ? 1 : 0) * wt;
-              dm_rho_d        (k,j,i) += rho           * wt;
-              dm_uvel         (k,j,i) += (imm ? 0 : u) * wt;
-              dm_vvel         (k,j,i) += (imm ? 0 : v) * wt;
-              dm_wvel         (k,j,i) += (imm ? 0 : w) * wt;
-              dm_temp         (k,j,i) += T             * wt;
-              if (water_vapor_exists) dm_rho_v        (k,j,i) += rho_v         * wt;
+              dm_rho_d        (k,j,i) += rho * wt;
+              dm_uvel         (k,j,i) += u   * wt;
+              dm_vvel         (k,j,i) += v   * wt;
+              dm_wvel         (k,j,i) += w   * wt;
+              dm_temp         (k,j,i) += T   * wt;
+              if (water_vapor_exists) dm_rho_v(k,j,i) += rho_v * wt;
             }
           }
         }
+        ImmersedMask imm_mask{0};
+        for (int ksub=0; ksub < NS; ksub++) {
+          for (int jsub=0; jsub < NS; jsub++) {
+            for (int isub=0; isub < NS; isub++) {
+              real imm_prop = 0;
+              for (int kk=0; kk<nqpoints; kk++) {
+                for (int jj=0; jj<nqpoints; jj++) {
+                  for (int ii=0; ii<nqpoints; ii++) {
+                    real x   = (i_beg+i)*dx + (isub+0.5)*dx   /NS + qpoints(ii)*dx   /NS;
+                    real y   = (j_beg+j)*dy + (jsub+0.5)*dy   /NS + qpoints(jj)*dy   /NS;
+                    real z   = zint(k)      + (ksub+0.5)*dz(k)/NS + qpoints(kk)*dz(k)/NS;
+                    bool imm = x >= x0-xr && x <= x0+xr && y >= y0-yr && y <= y0+yr && z <= z2;
+                    imm_prop += (imm ? 1 : 0) * qweights(kk)*qweights(jj)*qweights(ii);
+                  }
+                }
+              }
+              imm_mask.set(ksub,jsub,isub,imm_prop > immersed_threshold);
+            }
+          }
+        }
+        dm_immersed_mask(k,j,i) = imm_mask.get();
+        dm_uvel(k,j,i) *= ImmersedMask{dm_immersed_mask(k,j,i)}.any() ? 0 : 1;
+        dm_vvel(k,j,i) *= ImmersedMask{dm_immersed_mask(k,j,i)}.any() ? 0 : 1;
+        dm_wvel(k,j,i) *= ImmersedMask{dm_immersed_mask(k,j,i)}.any() ? 0 : 1;
       });
 
     } else if (coupler.get_option<std::string>("init_data") == "cubes_periodic") {
@@ -193,10 +219,10 @@ namespace custom_modules {
              (x >= 5*h/2 && x <= 7*h/2 && y >= 3*h/2 && y <= 5*h/2 && z <= h) ||  // Cube 3
              (x >= 5*h/2 && x <= 7*h/2 && y >= 0*h/2 && y <= 1*h/2 && z <= h) ||  // Cube 4a
              (x >= 5*h/2 && x <= 7*h/2 && y >= 7*h/2 && y <= 8*h/2 && z <= h) ) { // Cube 4b
-          dm_immersed_prop(k,j,i) = 1;
-          dm_uvel         (k,j,i) = 0;
-          dm_vvel         (k,j,i) = 0;
-          dm_wvel         (k,j,i) = 0;
+          dm_immersed_mask(k,j,i) = ImmersedMask::full_val;
+          dm_uvel(k,j,i) = 0;
+          dm_vvel(k,j,i) = 0;
+          dm_wvel(k,j,i) = 0;
         }
       });
 
@@ -261,24 +287,23 @@ namespace custom_modules {
         else                          { return 300+0.08*150+0.003*(z-650); }
       };
       auto pressGLL = modules::integrate_hydrostatic_pressure_gll_theta(compute_theta,zint,dz,p0,grav,R_d,cp_d).createDeviceCopy();
-      float4d zmesh("zmesh",ny,nx,nqpoints,nqpoints);
-      yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(ny,nx,nqpoints,nqpoints) ,
-                                        KOKKOS_LAMBDA (int j, int i, int jj, int ii) {
-        real x           = (i_beg+i+0.5)*dx + qpoints(ii)*dx;
-        real y           = (j_beg+j+0.5)*dy + qpoints(jj)*dy;
-        zmesh(j,i,jj,ii) = modules::TriMesh::max_height(x,y,faces,0);
-        if (zmesh(j,i,jj,ii) < 1.e-6) zmesh(j,i,jj,ii) = -1;
+      float6d zmesh("zmesh",ny,nx,NS,NS,nqpoints,nqpoints);
+      yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<6>(ny,nx,NS,NS,nqpoints,nqpoints) ,
+                                        KOKKOS_LAMBDA (int j, int i, int jsub, int isub, int jj, int ii) {
+        real x = (i_beg+i)*dx + (isub+0.5)*dx/NS + qpoints(ii)*dx/NS;
+        real y = (j_beg+j)*dy + (jsub+0.5)*dy/NS + qpoints(jj)*dy/NS;
+        zmesh(j,i,jsub,isub,jj,ii) = modules::TriMesh::max_height(x,y,faces,0);
+        if (zmesh(j,i,jsub,isub,jj,ii) < 1.e-6) zmesh(j,i,jsub,isub,jj,ii) = -1;
       });
       auto u_g = coupler.get_option<real>("geostrophic_u",10.);
       auto v_g = coupler.get_option<real>("geostrophic_v",0. );
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-        dm_rho_d        (k,j,i) = 0;
-        dm_uvel         (k,j,i) = 0;
-        dm_vvel         (k,j,i) = 0;
-        dm_wvel         (k,j,i) = 0;
-        dm_temp         (k,j,i) = 0;
-        if (water_vapor_exists) dm_rho_v        (k,j,i) = 0;
-        dm_immersed_prop(k,j,i) = 0;
+        dm_rho_d(k,j,i) = 0;
+        dm_uvel (k,j,i) = 0;
+        dm_vvel (k,j,i) = 0;
+        dm_wvel (k,j,i) = 0;
+        dm_temp (k,j,i) = 0;
+        if (water_vapor_exists) dm_rho_v(k,j,i) = 0;
         for (int kk=0; kk<nqpoints; kk++) {
           for (int jj=0; jj<nqpoints; jj++) {
             for (int ii=0; ii<nqpoints; ii++) {
@@ -293,16 +318,39 @@ namespace custom_modules {
               real T         = p/(rho*R_d);
               real rho_v     = 0;
               real wt = qweights(kk)*qweights(jj)*qweights(ii);
-              dm_immersed_prop(k,j,i) += (z<=zmesh(j,i,jj,ii) ? 1 : 0) * wt;
-              dm_rho_d        (k,j,i) += rho                           * wt;
-              dm_uvel         (k,j,i) += (z<=zmesh(j,i,jj,ii) ? 0 : u) * wt;
-              dm_vvel         (k,j,i) += (z<=zmesh(j,i,jj,ii) ? 0 : v) * wt;
-              dm_wvel         (k,j,i) += (z<=zmesh(j,i,jj,ii) ? 0 : w) * wt;
-              dm_temp         (k,j,i) += T                             * wt;
-              if (water_vapor_exists) dm_rho_v        (k,j,i) += rho_v                         * wt;
+              dm_rho_d(k,j,i) += rho * wt;
+              dm_uvel (k,j,i) += u   * wt;
+              dm_vvel (k,j,i) += v   * wt;
+              dm_wvel (k,j,i) += w   * wt;
+              dm_temp (k,j,i) += T   * wt;
+              if (water_vapor_exists) dm_rho_v(k,j,i) += rho_v * wt;
             }
           }
         }
+        ImmersedMask imm_mask{0};
+        for (int ksub=0; ksub < NS; ksub++) {
+          for (int jsub=0; jsub < NS; jsub++) {
+            for (int isub=0; isub < NS; isub++) {
+              real imm_prop = 0;
+              for (int kk=0; kk<nqpoints; kk++) {
+                for (int jj=0; jj<nqpoints; jj++) {
+                  for (int ii=0; ii<nqpoints; ii++) {
+                    real x   = (i_beg+i)*dx + (isub+0.5)*dx   /NS + qpoints(ii)*dx   /NS;
+                    real y   = (j_beg+j)*dy + (jsub+0.5)*dy   /NS + qpoints(jj)*dy   /NS;
+                    real z   = zint(k)      + (ksub+0.5)*dz(k)/NS + qpoints(kk)*dz(k)/NS;
+                    bool imm = (z<=zmesh(j,i,jsub,isub,jj,ii) ? 1 : 0);
+                    imm_prop += (imm ? 1 : 0) * qweights(kk)*qweights(jj)*qweights(ii);
+                  }
+                }
+              }
+              imm_mask.set(ksub,jsub,isub,imm_prop > immersed_threshold);
+            }
+          }
+        }
+        dm_immersed_mask(k,j,i) = imm_mask.get();
+        dm_uvel(k,j,i) *= ImmersedMask{dm_immersed_mask(k,j,i)}.any() ? 0 : 1;
+        dm_vvel(k,j,i) *= ImmersedMask{dm_immersed_mask(k,j,i)}.any() ? 0 : 1;
+        dm_wvel(k,j,i) *= ImmersedMask{dm_immersed_mask(k,j,i)}.any() ? 0 : 1;
       });
 
     } else if (coupler.get_option<std::string>("init_data") == "city") {
@@ -315,22 +363,21 @@ namespace custom_modules {
       auto pressGLL = modules::integrate_hydrostatic_pressure_gll_theta(compute_theta,zint,dz,p0,grav,R_d,cp_d).createDeviceCopy();
       auto t1 = std::chrono::high_resolution_clock::now();
       if (coupler.is_mainproc()) std::cout << "*** Beginning setup ***" << std::endl;
-      float4d zmesh("zmesh",ny,nx,nqpoints,nqpoints);
-      yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(ny,nx,nqpoints,nqpoints) ,
-                                        KOKKOS_LAMBDA (int j, int i, int jj, int ii) {
-        real x           = (i_beg+i+0.5)*dx + qpoints(ii)*dx;
-        real y           = (j_beg+j+0.5)*dy + qpoints(jj)*dy;
-        zmesh(j,i,jj,ii) = modules::TriMesh::max_height(x,y,faces,0);
-        if (zmesh(j,i,jj,ii) < 1.e-6) zmesh(j,i,jj,ii) = -1;
+      float6d zmesh("zmesh",ny,nx,NS,NS,nqpoints,nqpoints);
+      yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<6>(ny,nx,NS,NS,nqpoints,nqpoints) ,
+                                        KOKKOS_LAMBDA (int j, int i, int jsub, int isub, int jj, int ii) {
+        real x = (i_beg+i)*dx + (isub+0.5)*dx/NS + qpoints(ii)*dx/NS;
+        real y = (j_beg+j)*dy + (jsub+0.5)*dy/NS + qpoints(jj)*dy/NS;
+        zmesh(j,i,jsub,isub,jj,ii) = modules::TriMesh::max_height(x,y,faces,0);
+        if (zmesh(j,i,jsub,isub,jj,ii) < 1.e-6) zmesh(j,i,jsub,isub,jj,ii) = -1;
       });
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-        dm_rho_d        (k,j,i) = 0;
-        dm_uvel         (k,j,i) = 0;
-        dm_vvel         (k,j,i) = 0;
-        dm_wvel         (k,j,i) = 0;
-        dm_temp         (k,j,i) = 0;
-        if (water_vapor_exists) dm_rho_v        (k,j,i) = 0;
-        dm_immersed_prop(k,j,i) = 0;
+        dm_rho_d(k,j,i) = 0;
+        dm_uvel (k,j,i) = 0;
+        dm_vvel (k,j,i) = 0;
+        dm_wvel (k,j,i) = 0;
+        dm_temp (k,j,i) = 0;
+        if (water_vapor_exists) dm_rho_v(k,j,i) = 0;
         for (int kk=0; kk<nqpoints; kk++) {
           for (int jj=0; jj<nqpoints; jj++) {
             for (int ii=0; ii<nqpoints; ii++) {
@@ -349,16 +396,39 @@ namespace custom_modules {
               real T         = p/(rho*R_d);
               real rho_v     = 0;
               real wt = qweights(kk)*qweights(jj)*qweights(ii);
-              dm_immersed_prop(k,j,i) += (z<=zmesh(j,i,jj,ii) ? 1 : 0) * wt;
-              dm_rho_d        (k,j,i) += rho                           * wt;
-              dm_uvel         (k,j,i) += (z<=zmesh(j,i,jj,ii) ? 0 : u) * wt;
-              dm_vvel         (k,j,i) += (z<=zmesh(j,i,jj,ii) ? 0 : v) * wt;
-              dm_wvel         (k,j,i) += (z<=zmesh(j,i,jj,ii) ? 0 : w) * wt;
-              dm_temp         (k,j,i) += T                             * wt;
-              if (water_vapor_exists) dm_rho_v        (k,j,i) += rho_v                         * wt;
+              dm_rho_d        (k,j,i) += rho * wt;
+              dm_uvel         (k,j,i) += u   * wt;
+              dm_vvel         (k,j,i) += v   * wt;
+              dm_wvel         (k,j,i) += w   * wt;
+              dm_temp         (k,j,i) += T   * wt;
+              if (water_vapor_exists) dm_rho_v(k,j,i) += rho_v * wt;
             }
           }
         }
+        ImmersedMask imm_mask{0};
+        for (int ksub=0; ksub < NS; ksub++) {
+          for (int jsub=0; jsub < NS; jsub++) {
+            for (int isub=0; isub < NS; isub++) {
+              real imm_prop = 0;
+              for (int kk=0; kk<nqpoints; kk++) {
+                for (int jj=0; jj<nqpoints; jj++) {
+                  for (int ii=0; ii<nqpoints; ii++) {
+                    real x   = (i_beg+i)*dx + (isub+0.5)*dx   /NS + qpoints(ii)*dx   /NS;
+                    real y   = (j_beg+j)*dy + (jsub+0.5)*dy   /NS + qpoints(jj)*dy   /NS;
+                    real z   = zint(k)      + (ksub+0.5)*dz(k)/NS + qpoints(kk)*dz(k)/NS;
+                    bool imm = (z<=zmesh(j,i,jsub,isub,jj,ii) ? 1 : 0);
+                    imm_prop += (imm ? 1 : 0) * qweights(kk)*qweights(jj)*qweights(ii);
+                  }
+                }
+              }
+              imm_mask.set(ksub,jsub,isub,imm_prop > immersed_threshold);
+            }
+          }
+        }
+        dm_immersed_mask(k,j,i) = imm_mask.get();
+        dm_uvel(k,j,i) *= ImmersedMask{dm_immersed_mask(k,j,i)}.any() ? 0 : 1;
+        dm_vvel(k,j,i) *= ImmersedMask{dm_immersed_mask(k,j,i)}.any() ? 0 : 1;
+        dm_wvel(k,j,i) *= ImmersedMask{dm_immersed_mask(k,j,i)}.any() ? 0 : 1;
       });
       std::chrono::duration<double> dur = std::chrono::high_resolution_clock::now() - t1;
       if (coupler.is_mainproc()) std::cout << "*** Finished setup in [" << dur.count() << "] seconds ***" << std::endl;
@@ -384,31 +454,45 @@ namespace custom_modules {
       auto faces = coupler.get_data_manager_readwrite().get<float,3>("mesh_faces");
       auto t1    = std::chrono::high_resolution_clock::now();
       if (coupler.is_mainproc()) std::cout << "*** Beginning setup ***" << std::endl;
-      float4d zmesh("zmesh",ny,nx,nqpoints,nqpoints);
-      yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(ny,nx,nqpoints,nqpoints) ,
-                                        KOKKOS_LAMBDA (int j, int i, int jj, int ii) {
-        real x           = (i_beg+i+0.5)*dx + qpoints(ii)*dx;
-        real y           = (j_beg+j+0.5)*dy + qpoints(jj)*dy;
-        zmesh(j,i,jj,ii) = modules::TriMesh::max_height(x,y,faces,0);
-        if (zmesh(j,i,jj,ii) < 1.e-10) zmesh(j,i,jj,ii) = -1;
+      float6d zmesh("zmesh",ny,nx,NS,NS,nqpoints,nqpoints);
+      yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<6>(ny,nx,NS,NS,nqpoints,nqpoints) ,
+                                        KOKKOS_LAMBDA (int j, int i, int jsub, int isub, int jj, int ii) {
+        real x = (i_beg+i)*dx + (isub+0.5)*dx/NS + qpoints(ii)*dx/NS;
+        real y = (j_beg+j)*dy + (jsub+0.5)*dy/NS + qpoints(jj)*dy/NS;
+        zmesh(j,i,jsub,isub,jj,ii) = modules::TriMesh::max_height(x,y,faces,0);
+        if (zmesh(j,i,jsub,isub,jj,ii) < 1.e-6) zmesh(j,i,jsub,isub,jj,ii) = -1;
       });
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-        dm_rho_d        (k,j,i) = rho;
-        dm_uvel         (k,j,i) = u;
-        dm_vvel         (k,j,i) = v;
-        dm_wvel         (k,j,i) = 0;
-        dm_temp         (k,j,i) = T;
-        if (water_vapor_exists) dm_rho_v        (k,j,i) = 0;
-        dm_immersed_prop(k,j,i) = 0;
-        for (int kk=0; kk<nqpoints; kk++) {
-          for (int jj=0; jj<nqpoints; jj++) {
-            for (int ii=0; ii<nqpoints; ii++) {
-              real z         = zmid(k)          + qpoints(kk)*dz(k);
-              real wt = qweights(kk)*qweights(jj)*qweights(ii);
-              dm_immersed_prop(k,j,i) += (z<=zmesh(j,i,jj,ii) ? 1 : 0) * wt;
+        dm_rho_d(k,j,i) = rho;
+        dm_uvel (k,j,i) = u;
+        dm_vvel (k,j,i) = v;
+        dm_wvel (k,j,i) = 0;
+        dm_temp (k,j,i) = T;
+        if (water_vapor_exists) dm_rho_v(k,j,i) = 0;
+        ImmersedMask imm_mask{0};
+        for (int ksub=0; ksub < NS; ksub++) {
+          for (int jsub=0; jsub < NS; jsub++) {
+            for (int isub=0; isub < NS; isub++) {
+              real imm_prop = 0;
+              for (int kk=0; kk<nqpoints; kk++) {
+                for (int jj=0; jj<nqpoints; jj++) {
+                  for (int ii=0; ii<nqpoints; ii++) {
+                    real x   = (i_beg+i)*dx + (isub+0.5)*dx   /NS + qpoints(ii)*dx   /NS;
+                    real y   = (j_beg+j)*dy + (jsub+0.5)*dy   /NS + qpoints(jj)*dy   /NS;
+                    real z   = zint(k)      + (ksub+0.5)*dz(k)/NS + qpoints(kk)*dz(k)/NS;
+                    bool imm = (z<=zmesh(j,i,jsub,isub,jj,ii) ? 1 : 0);
+                    imm_prop += (imm ? 1 : 0) * qweights(kk)*qweights(jj)*qweights(ii);
+                  }
+                }
+              }
+              imm_mask.set(ksub,jsub,isub,imm_prop > immersed_threshold);
             }
           }
         }
+        dm_immersed_mask(k,j,i) = imm_mask.get();
+        dm_uvel(k,j,i) *= ImmersedMask{dm_immersed_mask(k,j,i)}.any() ? 0 : 1;
+        dm_vvel(k,j,i) *= ImmersedMask{dm_immersed_mask(k,j,i)}.any() ? 0 : 1;
+        dm_wvel(k,j,i) *= ImmersedMask{dm_immersed_mask(k,j,i)}.any() ? 0 : 1;
       });
       std::chrono::duration<double> dur = std::chrono::high_resolution_clock::now() - t1;
       if (coupler.is_mainproc()) std::cout << "*** Finished setup in [" << dur.count() << "] seconds ***" << std::endl;
@@ -433,26 +517,37 @@ namespace custom_modules {
       real sph_y0 = ylen/2;
       real sph_z0 = zlen/2;
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<3>(nz,ny,nx) , KOKKOS_LAMBDA (int k, int j, int i) {
-        dm_immersed_prop(k,j,i) = 0;
-        for (int kk=0; kk<nqpoints; kk++) {
-          for (int jj=0; jj<nqpoints; jj++) {
-            for (int ii=0; ii<nqpoints; ii++) {
-              real x   = (i_beg+i+0.5)*dx + qpoints(ii)*dx;
-              real y   = (j_beg+j+0.5)*dy + qpoints(jj)*dy;
-              real z   = zmid(k)          + qpoints(kk)*dz(k);
-              real rad = std::sqrt( (x-sph_x0)*(x-sph_x0) + (y-sph_y0)*(y-sph_y0) + (z-sph_z0)*(z-sph_z0) );
-              if (rad <= sph_r) {
-                dm_immersed_prop(k,j,i) += qweights(kk)*qweights(jj)*qweights(ii);
+        dm_rho_d(k,j,i) = r;
+        dm_uvel (k,j,i) = u;
+        dm_vvel (k,j,i) = v;
+        dm_wvel (k,j,i) = w;
+        dm_temp (k,j,i) = T;
+        if (water_vapor_exists) dm_rho_v(k,j,i) = 0;
+        ImmersedMask imm_mask{0};
+        for (int ksub=0; ksub < NS; ksub++) {
+          for (int jsub=0; jsub < NS; jsub++) {
+            for (int isub=0; isub < NS; isub++) {
+              real imm_prop = 0;
+              for (int kk=0; kk<nqpoints; kk++) {
+                for (int jj=0; jj<nqpoints; jj++) {
+                  for (int ii=0; ii<nqpoints; ii++) {
+                    real x   = (i_beg+i)*dx + (isub+0.5)*dx   /NS + qpoints(ii)*dx   /NS;
+                    real y   = (j_beg+j)*dy + (jsub+0.5)*dy   /NS + qpoints(jj)*dy   /NS;
+                    real z   = zint(k)      + (ksub+0.5)*dz(k)/NS + qpoints(kk)*dz(k)/NS;
+                    real rad = std::sqrt( (x-sph_x0)*(x-sph_x0) + (y-sph_y0)*(y-sph_y0) + (z-sph_z0)*(z-sph_z0) );
+                    bool imm = rad <= sph_r;
+                    imm_prop += (imm ? 1 : 0) * qweights(kk)*qweights(jj)*qweights(ii);
+                  }
+                }
               }
+              imm_mask.set(ksub,jsub,isub,imm_prop > immersed_threshold);
             }
           }
         }
-        dm_rho_d(k,j,i) = r;
-        dm_uvel (k,j,i) = (1-dm_immersed_prop(k,j,i))*u;
-        dm_vvel (k,j,i) = (1-dm_immersed_prop(k,j,i))*v;
-        dm_wvel (k,j,i) = (1-dm_immersed_prop(k,j,i))*w;
-        dm_temp (k,j,i) = T;
-        if (water_vapor_exists) dm_rho_v(k,j,i) = 0;
+        dm_immersed_mask(k,j,i) = imm_mask.get();
+        dm_uvel(k,j,i) *= ImmersedMask{dm_immersed_mask(k,j,i)}.any() ? 0 : 1;
+        dm_vvel(k,j,i) *= ImmersedMask{dm_immersed_mask(k,j,i)}.any() ? 0 : 1;
+        dm_wvel(k,j,i) *= ImmersedMask{dm_immersed_mask(k,j,i)}.any() ? 0 : 1;
       });
 
     } else if (coupler.get_option<std::string>("init_data") == "shallow_convection") {
@@ -941,20 +1036,9 @@ namespace custom_modules {
 
     } // if (init_data == ...)
 
-    if (!dm.entry_exists("immersed_mask")) {
-      dm.register_and_allocate<ImmersedMaskType>("immersed_mask",{nz,ny,nx});
-    }
     if (!dm.entry_exists("immersed_roughness")) {
       dm.register_and_allocate<real>("immersed_roughness",{nz,ny,nx});
     }
-    auto const immersed_threshold = coupler.get_option<real>("immersed_threshold",0.5);
-    auto immersed_mask = dm.get<ImmersedMaskType,3>("immersed_mask");
-    auto const immersed_val = ImmersedMask::MASK;
-    auto const reset_val = ImmersedMask::reset_val;
-    yakl::parallel_for(YAKL_AUTO_LABEL(),SimpleBounds<3>(nz,ny,nx),
-                       KOKKOS_LAMBDA(int k,int j,int i) {
-      immersed_mask(k,j,i) = dm_immersed_prop(k,j,i) > immersed_threshold ? immersed_val : reset_val;
-    });
     dm_immersed_rough.deep_copy_to(dm.get<real,3>("immersed_roughness"));
     coupler.register_output_variable<ImmersedMaskType>("immersed_mask",core::Coupler::DIMS_3D,
                                            {{"units",std::string("1")}});
