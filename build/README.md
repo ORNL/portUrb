@@ -13,3 +13,11 @@ launch or autotune configuration, VGPR count and spills, SGPR spills, and privat
 AMD GPU kernel. This option defaults to `OFF`; set it to `ON` when configuring to enable reports. `build/cmakescript.sh`
 passes the `PORTURB_HIP_KERNEL_RESOURCE_REPORT` environment variable through to CMake when it is set. The Frontier O1/O2/O3
 environment profiles enable reports by default.
+
+On Kokkos CUDA builds with `PORTURB_CUDA_KERNEL_RESOURCE_REPORT=ON`, each executable link also writes
+`<executable>.cuda_kernel_resources.txt` in the executable directory. The report captures NVCC/ptxas register counts,
+spill-store and spill-load bytes, stack-frame size, and source file/line per compiled kernel. Its register-limited
+occupancy value is a static ceiling derived from register use and the target SM; it does not account for launch block
+size or dynamic shared memory and is not runtime-measured occupancy. This option defaults to `OFF`; set it to `ON` when
+configuring to enable reports. `build/cmakescript.sh` passes the `PORTURB_CUDA_KERNEL_RESOURCE_REPORT` environment
+variable through to CMake when it is set.

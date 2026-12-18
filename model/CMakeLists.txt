@@ -77,6 +77,76 @@ if (Kokkos_ENABLE_HIP)
   endif()
 endif()
 
+if (Kokkos_ENABLE_CUDA)
+  option(PORTURB_CUDA_KERNEL_RESOURCE_REPORT
+         "Generate a per-executable NVIDIA GPU kernel resource report"
+         OFF)
+  if (PORTURB_CUDA_KERNEL_RESOURCE_REPORT)
+    find_program(PORTURB_BASH bash REQUIRED)
+    find_program(PORTURB_CUOBJDUMP cuobjdump
+                 HINTS "${CUDAToolkit_BIN_DIR}" "$ENV{CUDA_ROOT}/bin" "$ENV{CUDA_HOME}/bin" REQUIRED)
+    find_program(PORTURB_NVDISASM nvdisasm
+                 HINTS "${CUDAToolkit_BIN_DIR}" "$ENV{CUDA_ROOT}/bin" "$ENV{CUDA_HOME}/bin" REQUIRED)
+
+    set(PORTURB_CUDA_RESOURCE_REPORT_SCRIPT
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/cuda_kernel_resources.sh"
+        CACHE INTERNAL "portUrb CUDA kernel resource report script")
+    set(PORTURB_CUDA_RESOURCE_CAPTURE_SCRIPT
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/cuda_kernel_resources_compile.sh"
+        CACHE INTERNAL "portUrb CUDA kernel resource capture script")
+
+    function(porturb_add_cuda_kernel_resource_reports)
+      get_property(porturb_targets DIRECTORY "${CMAKE_SOURCE_DIR}" PROPERTY BUILDSYSTEM_TARGETS)
+      foreach(porturb_target IN LISTS porturb_targets)
+        get_target_property(porturb_target_type "${porturb_target}" TYPE)
+        if (porturb_target_type STREQUAL "EXECUTABLE")
+          get_target_property(porturb_target_binary_dir "${porturb_target}" BINARY_DIR)
+          get_target_property(porturb_existing_compile_rule "${porturb_target}" RULE_LAUNCH_COMPILE)
+          if (NOT porturb_existing_compile_rule OR
+              porturb_existing_compile_rule STREQUAL "porturb_existing_compile_rule-NOTFOUND")
+            get_property(porturb_existing_compile_rule
+                         DIRECTORY "${CMAKE_SOURCE_DIR}" PROPERTY RULE_LAUNCH_COMPILE)
+          endif()
+          if (NOT porturb_existing_compile_rule)
+            get_property(porturb_existing_compile_rule GLOBAL PROPERTY RULE_LAUNCH_COMPILE)
+          endif()
+          if (porturb_existing_compile_rule)
+            string(REPLACE ";" " " porturb_existing_compile_rule "${porturb_existing_compile_rule}")
+            set_property(TARGET "${porturb_target}" PROPERTY RULE_LAUNCH_COMPILE
+                         "${PORTURB_BASH} ${PORTURB_CUDA_RESOURCE_CAPTURE_SCRIPT} ${porturb_existing_compile_rule}")
+          else()
+            get_target_property(porturb_existing_compile_launcher "${porturb_target}" CXX_COMPILER_LAUNCHER)
+            set(porturb_compile_launcher "${PORTURB_BASH};${PORTURB_CUDA_RESOURCE_CAPTURE_SCRIPT}")
+            if (porturb_existing_compile_launcher AND
+                NOT porturb_existing_compile_launcher STREQUAL "porturb_existing_compile_launcher-NOTFOUND")
+              list(APPEND porturb_compile_launcher ${porturb_existing_compile_launcher})
+            endif()
+            set_property(TARGET "${porturb_target}" PROPERTY CXX_COMPILER_LAUNCHER
+                         "${porturb_compile_launcher}")
+          endif()
+          target_compile_options("${porturb_target}" PRIVATE
+                                 $<$<COMPILE_LANGUAGE:CXX>:-lineinfo>
+                                 $<$<COMPILE_LANGUAGE:CXX>:--resource-usage>)
+          add_custom_command(
+            TARGET "${porturb_target}" POST_BUILD
+            COMMAND "${PORTURB_BASH}" "${PORTURB_CUDA_RESOURCE_REPORT_SCRIPT}"
+                    --executable "$<TARGET_FILE:${porturb_target}>"
+                    --output "$<TARGET_FILE_DIR:${porturb_target}>/${porturb_target}.cuda_kernel_resources.txt"
+                    --remarks-dir "${porturb_target_binary_dir}/CMakeFiles/${porturb_target}.dir"
+                    --source-root "${PORTURB_HOME}"
+                    --cuobjdump "${PORTURB_CUOBJDUMP}"
+                    --nvdisasm "${PORTURB_NVDISASM}"
+            COMMENT "Writing ${porturb_target}.cuda_kernel_resources.txt"
+            VERBATIM)
+        endif()
+      endforeach()
+    endfunction()
+
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
+                   CALL porturb_add_cuda_kernel_resource_reports)
+  endif()
+endif()
+
 set(YAML_CPP_BUILD_TOOLS   OFF CACHE BOOL "" FORCE)
 set(YAML_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(YAML_CPP_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
