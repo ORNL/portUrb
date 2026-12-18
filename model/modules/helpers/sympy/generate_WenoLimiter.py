@@ -100,7 +100,7 @@ for N in range(3,Nmax+1,2) :
 
   print("    // Left Edge")
   for i in range(NL) :
-    print(f"    real w{i} = static_cast<real>({idl_L[i].n(prec)})/(TV{i}+1.e-20);")
+    print(f"    real w{i} = static_cast<real>({idl_L[i].n(prec)})/(TV{i}+static_cast<real>(1.e-20));")
   print(f"    r_sm = static_cast<real>(1.)/std::max(static_cast<real>(1.e-20),",end="")
   for i in range(NL) : print(f"w{i}",end=" + " if i<NL-1 else ");\n")
   for i in range(NL) : print(f"    w{i} *= r_sm;")
@@ -110,7 +110,7 @@ for N in range(3,Nmax+1,2) :
 
   print("    // Right Edge")
   for i in range(NL) :
-    print(f"    w{i} = static_cast<real>({idl_L[NL-1-i].n(prec)})/(TV{i}+1.e-20);")
+    print(f"    w{i} = static_cast<real>({idl_L[NL-1-i].n(prec)})/(TV{i}+static_cast<real>(1.e-20));")
   print(f"    r_sm = static_cast<real>(1.)/std::max(static_cast<real>(1.e-20),",end="")
   for i in range(NL) : print(f"w{i}",end=" + " if i<NL-1 else ");\n")
   for i in range(NL) : print(f"    w{i} *= r_sm;")

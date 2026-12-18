@@ -264,12 +264,16 @@ namespace modules {
         tracers_tmp  = real4d("tracers_tmp" ,num_tracers,nz,ny,nx);
         tracers_tend = real4d("tracers_tend",num_tracers,nz,ny,nx);
       }
+      auto use_weno = coupler.get_option<bool>("dycore_use_weno",true); // Whether to use WENO limiter
+      auto imm_weno = coupler.get_option<bool>("dycore_use_weno_immersed",false); // Whether to use WENO limiter
 
       // Set immersed boundaries in state and tracers to hydrostasis at rest
       enforce_immersed_boundaries( coupler , state , tracers );
 
       // Stage 1
       // Compute time derivatives of the state and tracers using a time steyp of dt/3
+      coupler.set_option<bool>("dycore_use_weno",false); // Whether to use WENO limiter
+      coupler.set_option<bool>("dycore_use_weno_immersed",false); // Whether to use WENO limiter
       compute_tendencies(coupler,state    ,state_tend,tracers    ,tracers_tend,dt_dyn/3,0,icycle);
       // Apply tendencies for the first stage for state and tracers
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers,nz,ny,nx) ,
@@ -285,6 +289,8 @@ namespace modules {
 
       // Stage 2
       // Compute time derivatives of the state and tracers using a time step of dt/2
+      coupler.set_option<bool>("dycore_use_weno",false); // Whether to use WENO limiter
+      coupler.set_option<bool>("dycore_use_weno_immersed",false); // Whether to use WENO limiter
       compute_tendencies(coupler,state_tmp,state_tend,tracers_tmp,tracers_tend,dt_dyn/2,1,icycle);
       // Apply tendencies for the second stage for state and tracers
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers,nz,ny,nx) ,
@@ -300,6 +306,8 @@ namespace modules {
 
       // Stage 3
       // Compute time derivatives of the state and tracers using a time step of dt/1
+      coupler.set_option<bool>("dycore_use_weno",use_weno); // Whether to use WENO limiter
+      coupler.set_option<bool>("dycore_use_weno_immersed",imm_weno); // Whether to use WENO limiter
       compute_tendencies(coupler,state_tmp,state_tend,tracers_tmp,tracers_tend,dt_dyn/1,2,icycle);
       // Apply tendencies for the third stage for state and tracers
       yakl::parallel_for( YAKL_AUTO_LABEL() , SimpleBounds<4>(num_state+num_tracers,nz,ny,nx) ,

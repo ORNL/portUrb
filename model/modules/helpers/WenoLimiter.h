@@ -18,8 +18,8 @@ template <class real> struct WenoLimiter<real,3> {
     TV0 *= TV0;
     TV1 *= TV1;
     // Left Edge
-    real w0 = static_cast<real>(0.66666666666666667)/(TV0+1.e-20);
-    real w1 = static_cast<real>(0.33333333333333333)/(TV1+1.e-20);
+    real w0 = static_cast<real>(0.66666666666666667)/(TV0+static_cast<real>(1.e-20));
+    real w1 = static_cast<real>(0.33333333333333333)/(TV1+static_cast<real>(1.e-20));
     r_sm = static_cast<real>(1.)/std::max(static_cast<real>(1.e-20),w0 + w1);
     w0 *= r_sm;
     w1 *= r_sm;
@@ -27,8 +27,8 @@ template <class real> struct WenoLimiter<real,3> {
     real L1 = static_cast<real>(1.5000000000000000)*v(1) - static_cast<real>(0.50000000000000000)*v(2);
     L = w0*L0 + w1*L1;
     // Right Edge
-    w0 = static_cast<real>(0.33333333333333333)/(TV0+1.e-20);
-    w1 = static_cast<real>(0.66666666666666667)/(TV1+1.e-20);
+    w0 = static_cast<real>(0.33333333333333333)/(TV0+static_cast<real>(1.e-20));
+    w1 = static_cast<real>(0.66666666666666667)/(TV1+static_cast<real>(1.e-20));
     r_sm = static_cast<real>(1.)/std::max(static_cast<real>(1.e-20),w0 + w1);
     w0 *= r_sm;
     w1 *= r_sm;
@@ -59,9 +59,9 @@ template <class real> struct WenoLimiter<real,5> {
     TV1 *= TV1;
     TV2 *= TV2;
     // Left Edge
-    real w0 = static_cast<real>(0.30000000000000000)/(TV0+1.e-20);
-    real w1 = static_cast<real>(0.60000000000000000)/(TV1+1.e-20);
-    real w2 = static_cast<real>(0.10000000000000000)/(TV2+1.e-20);
+    real w0 = static_cast<real>(0.30000000000000000)/(TV0+static_cast<real>(1.e-20));
+    real w1 = static_cast<real>(0.60000000000000000)/(TV1+static_cast<real>(1.e-20));
+    real w2 = static_cast<real>(0.10000000000000000)/(TV2+static_cast<real>(1.e-20));
     r_sm = static_cast<real>(1.)/std::max(static_cast<real>(1.e-20),w0 + w1 + w2);
     w0 *= r_sm;
     w1 *= r_sm;
@@ -71,9 +71,9 @@ template <class real> struct WenoLimiter<real,5> {
     real L2 = static_cast<real>(1.8333333333333333)*v(2) - static_cast<real>(1.1666666666666667)*v(3) + static_cast<real>(0.33333333333333333)*v(4);
     L = w0*L0 + w1*L1 + w2*L2;
     // Right Edge
-    w0 = static_cast<real>(0.10000000000000000)/(TV0+1.e-20);
-    w1 = static_cast<real>(0.60000000000000000)/(TV1+1.e-20);
-    w2 = static_cast<real>(0.30000000000000000)/(TV2+1.e-20);
+    w0 = static_cast<real>(0.10000000000000000)/(TV0+static_cast<real>(1.e-20));
+    w1 = static_cast<real>(0.60000000000000000)/(TV1+static_cast<real>(1.e-20));
+    w2 = static_cast<real>(0.30000000000000000)/(TV2+static_cast<real>(1.e-20));
     r_sm = static_cast<real>(1.)/std::max(static_cast<real>(1.e-20),w0 + w1 + w2);
     w0 *= r_sm;
     w1 *= r_sm;
@@ -110,10 +110,10 @@ template <class real> struct WenoLimiter<real,7> {
     TV2 *= TV2;
     TV3 *= TV3;
     // Left Edge
-    real w0 = static_cast<real>(0.11428571428571429)/(TV0+1.e-20);
-    real w1 = static_cast<real>(0.51428571428571429)/(TV1+1.e-20);
-    real w2 = static_cast<real>(0.34285714285714286)/(TV2+1.e-20);
-    real w3 = static_cast<real>(0.028571428571428571)/(TV3+1.e-20);
+    real w0 = static_cast<real>(0.11428571428571429)/(TV0+static_cast<real>(1.e-20));
+    real w1 = static_cast<real>(0.51428571428571429)/(TV1+static_cast<real>(1.e-20));
+    real w2 = static_cast<real>(0.34285714285714286)/(TV2+static_cast<real>(1.e-20));
+    real w3 = static_cast<real>(0.028571428571428571)/(TV3+static_cast<real>(1.e-20));
     r_sm = static_cast<real>(1.)/std::max(static_cast<real>(1.e-20),w0 + w1 + w2 + w3);
     w0 *= r_sm;
     w1 *= r_sm;
@@ -125,10 +125,10 @@ template <class real> struct WenoLimiter<real,7> {
     real L3 = static_cast<real>(2.0833333333333333)*v(3) - static_cast<real>(1.9166666666666667)*v(4) + static_cast<real>(1.0833333333333333)*v(5) - static_cast<real>(0.25000000000000000)*v(6);
     L = w0*L0 + w1*L1 + w2*L2 + w3*L3;
     // Right Edge
-    w0 = static_cast<real>(0.028571428571428571)/(TV0+1.e-20);
-    w1 = static_cast<real>(0.34285714285714286)/(TV1+1.e-20);
-    w2 = static_cast<real>(0.51428571428571429)/(TV2+1.e-20);
-    w3 = static_cast<real>(0.11428571428571429)/(TV3+1.e-20);
+    w0 = static_cast<real>(0.028571428571428571)/(TV0+static_cast<real>(1.e-20));
+    w1 = static_cast<real>(0.34285714285714286)/(TV1+static_cast<real>(1.e-20));
+    w2 = static_cast<real>(0.51428571428571429)/(TV2+static_cast<real>(1.e-20));
+    w3 = static_cast<real>(0.11428571428571429)/(TV3+static_cast<real>(1.e-20));
     r_sm = static_cast<real>(1.)/std::max(static_cast<real>(1.e-20),w0 + w1 + w2 + w3);
     w0 *= r_sm;
     w1 *= r_sm;
@@ -171,11 +171,11 @@ template <class real> struct WenoLimiter<real,9> {
     TV3 *= TV3;
     TV4 *= TV4;
     // Left Edge
-    real w0 = static_cast<real>(0.039682539682539683)/(TV0+1.e-20);
-    real w1 = static_cast<real>(0.31746031746031746)/(TV1+1.e-20);
-    real w2 = static_cast<real>(0.47619047619047619)/(TV2+1.e-20);
-    real w3 = static_cast<real>(0.15873015873015873)/(TV3+1.e-20);
-    real w4 = static_cast<real>(0.0079365079365079365)/(TV4+1.e-20);
+    real w0 = static_cast<real>(0.039682539682539683)/(TV0+static_cast<real>(1.e-20));
+    real w1 = static_cast<real>(0.31746031746031746)/(TV1+static_cast<real>(1.e-20));
+    real w2 = static_cast<real>(0.47619047619047619)/(TV2+static_cast<real>(1.e-20));
+    real w3 = static_cast<real>(0.15873015873015873)/(TV3+static_cast<real>(1.e-20));
+    real w4 = static_cast<real>(0.0079365079365079365)/(TV4+static_cast<real>(1.e-20));
     r_sm = static_cast<real>(1.)/std::max(static_cast<real>(1.e-20),w0 + w1 + w2 + w3 + w4);
     w0 *= r_sm;
     w1 *= r_sm;
@@ -189,11 +189,11 @@ template <class real> struct WenoLimiter<real,9> {
     real L4 = static_cast<real>(2.2833333333333333)*v(4) - static_cast<real>(2.7166666666666667)*v(5) + static_cast<real>(2.2833333333333333)*v(6) - static_cast<real>(1.0500000000000000)*v(7) + static_cast<real>(0.20000000000000000)*v(8);
     L = w0*L0 + w1*L1 + w2*L2 + w3*L3 + w4*L4;
     // Right Edge
-    w0 = static_cast<real>(0.0079365079365079365)/(TV0+1.e-20);
-    w1 = static_cast<real>(0.15873015873015873)/(TV1+1.e-20);
-    w2 = static_cast<real>(0.47619047619047619)/(TV2+1.e-20);
-    w3 = static_cast<real>(0.31746031746031746)/(TV3+1.e-20);
-    w4 = static_cast<real>(0.039682539682539683)/(TV4+1.e-20);
+    w0 = static_cast<real>(0.0079365079365079365)/(TV0+static_cast<real>(1.e-20));
+    w1 = static_cast<real>(0.15873015873015873)/(TV1+static_cast<real>(1.e-20));
+    w2 = static_cast<real>(0.47619047619047619)/(TV2+static_cast<real>(1.e-20));
+    w3 = static_cast<real>(0.31746031746031746)/(TV3+static_cast<real>(1.e-20));
+    w4 = static_cast<real>(0.039682539682539683)/(TV4+static_cast<real>(1.e-20));
     r_sm = static_cast<real>(1.)/std::max(static_cast<real>(1.e-20),w0 + w1 + w2 + w3 + w4);
     w0 *= r_sm;
     w1 *= r_sm;

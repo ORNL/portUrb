@@ -95,6 +95,7 @@ int main(int argc, char** argv) {
     coupler.set_option<real       >( "cfl"                                , 0.6         );
     coupler.set_option<real       >( "dycore_max_wind"                    , max_wind    );
     coupler.set_option<real       >( "dycore_cs"                          , cs          );
+    coupler.set_option<std::string>( "dycore_time_stepper"                , "linrk3"    );
     coupler.set_option<bool       >( "dycore_use_weno"                    , false       );
     coupler.set_option<bool       >( "dycore_use_weno_immersed"           , true        );
     coupler.set_option<bool       >( "dycore_buoyancy_theta"              , false       );
