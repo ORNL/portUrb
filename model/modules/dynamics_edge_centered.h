@@ -741,7 +741,10 @@ namespace modules {
             }
             flux_x(l,k,j,i) = hvcoefloc*dx*TransformMatrices::edge_hvder(s);
             if (l != idR) flux_x(l,k,j,i) *= hy_dens_cells(hs+k);
-            if ((px == 0 && i == 0 && wall_x1) || (px == nproc_x-1 && i == nx && wall_x2)) {
+            if ((px == 0         && i == 0  && wall_x1)  ||
+                (px == nproc_x-1 && i == nx && wall_x2)  ||
+                immersed_prop(hs+k,hs+j,hs+i-1) > imm_th ||
+                immersed_prop(hs+k,hs+j,hs+i  ) > imm_th  ) {
               flux_x(l,k,j,i) = 0;
             }
           }
@@ -784,8 +787,12 @@ namespace modules {
             }
             flux_y(l,k,j,i) = hvcoefloc*dy*TransformMatrices::edge_hvder(s);
             if (l != idR) flux_y(l,k,j,i) *= hy_dens_cells(hs+k);
-            if (py==0         && j==0  && wall_y1) flux_y(l,k,j,i) = 0;
-            if (py==nproc_y-1 && j==ny && wall_y2) flux_y(l,k,j,i) = 0;
+            if ((py == 0         && j == 0  && wall_y1)  ||
+                (py == nproc_y-1 && j == ny && wall_y2)  ||
+                immersed_prop(hs+k,hs+j-1,hs+i) > imm_th ||
+                immersed_prop(hs+k,hs+j  ,hs+i) > imm_th  ) {
+              flux_y(l,k,j,i) = 0;
+            }
           }
           if        (l==idR) {
             rv  = val + hy_dens_cells(hs+k);
@@ -828,8 +835,12 @@ namespace modules {
             FLOC dzloc = 0.5*(dz(std::max(0,k-1)) + dz(std::min(nz-1,k)));
             flux_z(l,k,j,i) = hvcoefloc*dzloc*TransformMatrices::edge_hvder(s);
             if (l != idR) flux_z(l,k,j,i) *= hy_dens_edges(k);
-            if (k==0  && wall_z1) flux_z(l,k,j,i) = 0;
-            if (k==nz && wall_z2) flux_z(l,k,j,i) = 0;
+            if ((k == 0  && wall_z1)                     ||
+                (k == nz && wall_z2)                     ||
+                immersed_prop(hs+k-1,hs+j,hs+i) > imm_th ||
+                immersed_prop(hs+k  ,hs+j,hs+i) > imm_th  ) {
+              flux_z(l,k,j,i) = 0;
+            }
           }
           for (int kk = 0; kk < ord; kk++) { s(kk) *= dz(std::max(0,std::min(nz-1,k-hs+kk))); }
           FLOC val = TransformMatrices::edge_val(s) / metjac_edges(k);
