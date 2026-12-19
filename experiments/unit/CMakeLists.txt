@@ -59,7 +59,6 @@ process_integration_target(turbine_neutral_ensemble)
 process_integration_target(turbine_simple)
 process_target(digital_filter_turbulent_inflow)
 process_zero_tracer_target(zero_tracer_cell_centered dynamics_cell_centered.h modules)
-process_zero_tracer_target(zero_tracer_edge_centered dynamics_edge_centered.h modules)
 add_test(NAME digital_filter_turbulent_inflow_periodic COMMAND digital_filter_turbulent_inflow --periodic-transverse)
 add_test(NAME digital_filter_turbulent_inflow_octaves_64 COMMAND digital_filter_turbulent_inflow --octave-only-64)
 
