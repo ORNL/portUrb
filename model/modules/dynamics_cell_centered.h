@@ -783,9 +783,9 @@ namespace modules {
         for (int ii = 0; ii < ord; ii++) { s       (ii) = fields_loc(idP,hs+k,hs+j,i+ii); }
         // Upon encountering an immersed boundary, set zero derivative boundary conditions from there out in that direction
         modify_stencil_immersed_der0( s , immersed );
-        FLOC p_L, dummy;  // To hold left pressure and dummy right pressure
+        FLOC p_L;
         if (use_weno || (imm_weno && immersed_dist(k,j,std::min(nx-1,i)) <= 6)) {
-          Limiter::value_based(s,dummy,p_L,false,false);
+          Limiter::value_based_R(s,p_L,false,false);
         } else {
           p_L = TransformMatrices::sampR(s);
         }
@@ -796,7 +796,7 @@ namespace modules {
         // Non-WENO reconstruction of momentum at this edge from the left side
         FLOC ru_L = 0;
         if (use_weno || (imm_weno && immersed_dist(k,j,std::min(nx-1,i)) <= 6)) {
-          Limiter::value_based(s,dummy,ru_L,immersed(hsm1-1),immersed(hsm1+1));
+          Limiter::value_based_R(s,ru_L,immersed(hsm1-1),immersed(hsm1+1));
         } else {
           ru_L = TransformMatrices::sampR(s);
         }
@@ -808,7 +808,7 @@ namespace modules {
         modify_stencil_immersed_der0( s , immersed );
         FLOC p_R; // To hold right pressure
         if (use_weno || (imm_weno && immersed_dist(k,j,std::min(nx-1,i)) <= 6)) {
-          Limiter::value_based(s,p_R,dummy,false,false);
+          Limiter::value_based_L(s,p_R,false,false);
         } else {
           p_R = TransformMatrices::sampL(s);
         }
@@ -819,7 +819,7 @@ namespace modules {
         // Non-WENO reconstruction of momentum at this edge from the right side
         FLOC ru_R = 0;
         if (use_weno || (imm_weno && immersed_dist(k,j,std::min(nx-1,i)) <= 6)) {
-          Limiter::value_based(s,ru_R,dummy,immersed(hsm1-1),immersed(hsm1+1));
+          Limiter::value_based_L(s,ru_R,immersed(hsm1-1),immersed(hsm1+1));
         } else {
           ru_R = TransformMatrices::sampL(s);
         }
@@ -846,9 +846,9 @@ namespace modules {
         for (int jj = 0; jj < ord; jj++) { s       (jj) = fields_loc(idP,hs+k,j+jj,hs+i); }
         // Upon encountering an immersed boundary, set zero derivative boundary conditions from there out in that direction
         modify_stencil_immersed_der0( s , immersed );
-        FLOC p_L, dummy; // To hold left pressure and dummy right pressure
+        FLOC p_L;
         if (use_weno || (imm_weno && immersed_dist(k,std::min(ny-1,j),i) <= 6)) {
-          Limiter::value_based(s,dummy,p_L,false,false);
+          Limiter::value_based_R(s,p_L,false,false);
         } else {
           p_L = TransformMatrices::sampR(s);
         }
@@ -859,7 +859,7 @@ namespace modules {
         // Non-WENO reconstruction of momentum at this edge from the left side
         FLOC rv_L;
         if (use_weno || (imm_weno && immersed_dist(k,std::min(ny-1,j),i) <= 6)) {
-          Limiter::value_based(s,dummy,rv_L,immersed(hsm1-1),immersed(hsm1+1));
+          Limiter::value_based_R(s,rv_L,immersed(hsm1-1),immersed(hsm1+1));
         } else {
           rv_L = TransformMatrices::sampR(s);
         }
@@ -871,7 +871,7 @@ namespace modules {
         modify_stencil_immersed_der0( s , immersed );
         FLOC p_R; // To hold right pressure
         if (use_weno || (imm_weno && immersed_dist(k,std::min(ny-1,j),i) <= 6)) {
-          Limiter::value_based(s,p_R,dummy,false,false);
+          Limiter::value_based_L(s,p_R,false,false);
         } else {
           p_R = TransformMatrices::sampL(s);
         }
@@ -882,7 +882,7 @@ namespace modules {
         // Non-WENO reconstruction of momentum at this edge from the right side
         FLOC rv_R;
         if (use_weno || (imm_weno && immersed_dist(k,std::min(ny-1,j),i) <= 6)) {
-          Limiter::value_based(s,rv_R,dummy,immersed(hsm1-1),immersed(hsm1+1));
+          Limiter::value_based_L(s,rv_R,immersed(hsm1-1),immersed(hsm1+1));
         } else {
           rv_R = TransformMatrices::sampL(s);
         }
@@ -911,9 +911,9 @@ namespace modules {
         // Upon encountering an immersed boundary, set zero derivative boundary conditions from there out in that direction
         modify_stencil_immersed_der0( s , immersed );
         for (int kk = 0; kk < ord; kk++) { s(kk) *= dz(std::max(0,std::min(nz-1,k-hsm1-1+kk)))/dz(std::max(0,k-1)); }
-        FLOC p_L, dummy; // To hold left pressure and dummy right pressure
+        FLOC p_L;
         if (use_weno || (imm_weno && immersed_dist(std::min(nz-1,k),j,i) <= 6)) {
-          Limiter::value_based(s,dummy,p_L,false,false);
+          Limiter::value_based_R(s,p_L,false,false);
         } else {
           p_L = TransformMatrices::sampR(s);
         }
@@ -931,7 +931,7 @@ namespace modules {
         // Non-WENO reconstruction of momentum at this edge from the left side
         FLOC rw_L;
         if (use_weno || (imm_weno && immersed_dist(std::min(nz-1,k),j,i) <= 6)) {
-          Limiter::value_based(s,dummy,rw_L,immersed(hsm1-1),immersed(hsm1+1));
+          Limiter::value_based_R(s,rw_L,immersed(hsm1-1),immersed(hsm1+1));
         } else {
           rw_L = TransformMatrices::sampR(s);
         }
@@ -946,7 +946,7 @@ namespace modules {
         for (int kk = 0; kk < ord; kk++) { s       (kk) *= dz(std::max(0,std::min(nz-1,k-hsm1+kk)))/dz(std::min(nz-1,k)); }
         FLOC p_R; // To hold right pressure
         if (use_weno || (imm_weno && immersed_dist(std::min(nz-1,k),j,i) <= 6)) {
-          Limiter::value_based(s,p_R,dummy,false,false);
+          Limiter::value_based_L(s,p_R,false,false);
         } else {
           p_R = TransformMatrices::sampL(s);
         }
@@ -964,7 +964,7 @@ namespace modules {
         // Non-WENO reconstruction of momentum at this edge from the right side
         FLOC rw_R;
         if (use_weno || (imm_weno && immersed_dist(std::min(nz-1,k),j,i) <= 6)) {
-          Limiter::value_based(s,rw_R,dummy,immersed(hsm1-1),immersed(hsm1+1));
+          Limiter::value_based_L(s,rw_R,immersed(hsm1-1),immersed(hsm1+1));
         } else {
           rw_R = TransformMatrices::sampL(s);
         }

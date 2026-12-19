@@ -50,29 +50,8 @@ def my_cxxcode(expr, *, result_name="rslt", vector_name="v", real_type="real",i0
     **settings,
   ).doprint(expr)
 
-print("\n#pragma once")
 
-Nmax = 9
-prec = 17
-
-print("\ntemplate <class real, int ord> struct WenoLimiter;")
-
-for N in range(3,Nmax+1,2) :
-  NL = (N+1)//2
-  idl_L,TV,L,R,coeflist,TVgen = tr.gen_weno(N)
-  TVcode  = my_cxxcode(TV,result_name='    real TV',vector_name='v',real_type='real')
-  Lcode   = my_cxxcode(L ,result_name='    real L' ,vector_name='v',real_type='real')
-  Rcode   = my_cxxcode(R ,result_name='    real R' ,vector_name='v',real_type='real')
-  print(f"\n\ntemplate <class real> struct WenoLimiter<real,{N}> "+"{")
-  print(f"  static KOKKOS_INLINE_FUNCTION void value_based(SArray<real,{N}> const & v, real &L, real &R, bool immL, bool immR) "+"{")
-
-  # print("    real mn = ",end="")
-  # for i in range(N-1) : print(f"std::min(v({i}),",end="" if i<N-2 else f"v({i+1})")
-  # for i in range(N-1) : print(")",end="" if i<N-2 else ";\n")
-  # print("    real mx = ",end="")
-  # for i in range(N-1) : print(f"std::max(v({i}),",end="" if i<N-2 else f"v({i+1})")
-  # for i in range(N-1) : print(")",end="" if i<N-2 else ";\n")
-  # for i in range(N) : print(f"    real v{i} = (v({i})-mn)/std::max(static_cast<real>(1.e-20),mx-mn);")
+def emit_tv_setup(TVcode, N, NL):
   print(TVcode)
   for i in range(NL) : print(f"    TV{i} = std::abs(TV{i});")
   print(f"    real r_sm = static_cast<real>(1.)/std::max(static_cast<real>(1.e-20),",end="")
@@ -98,25 +77,50 @@ for N in range(3,Nmax+1,2) :
 
   for i in range(NL) : print(f"    TV{i} *= TV{i};")
 
-  print("    // Left Edge")
-  for i in range(NL) :
-    print(f"    real w{i} = static_cast<real>({idl_L[i].n(prec)})/(TV{i}+static_cast<real>(1.e-20));")
-  print(f"    r_sm = static_cast<real>(1.)/std::max(static_cast<real>(1.e-20),",end="")
-  for i in range(NL) : print(f"w{i}",end=" + " if i<NL-1 else ");\n")
-  for i in range(NL) : print(f"    w{i} *= r_sm;")
-  print(Lcode)
-  print("    L = ",end="")
-  for i in range(NL) : print(f"w{i}*L{i}",end=" + " if i<NL-1 else ";\n")
 
-  print("    // Right Edge")
+def emit_edge(edge, edge_code, idl_L, NL, reverse=False, declare_weights=True):
+  print(f"    // {edge} Edge")
   for i in range(NL) :
-    print(f"    w{i} = static_cast<real>({idl_L[NL-1-i].n(prec)})/(TV{i}+static_cast<real>(1.e-20));")
+    weight_index = NL-1-i if reverse else i
+    declaration = "real " if declare_weights else ""
+    print(f"    {declaration}w{i} = static_cast<real>({idl_L[weight_index].n(prec)})/std::max(TV{i},static_cast<real>(1.e-20));")
   print(f"    r_sm = static_cast<real>(1.)/std::max(static_cast<real>(1.e-20),",end="")
   for i in range(NL) : print(f"w{i}",end=" + " if i<NL-1 else ");\n")
   for i in range(NL) : print(f"    w{i} *= r_sm;")
-  print(Rcode)
-  print("    R = ",end="")
-  for i in range(NL) : print(f"w{i}*R{i}",end=" + " if i<NL-1 else ";\n")
+  print(edge_code)
+  print(f"    {edge} = ",end="")
+  for i in range(NL) : print(f"w{i}*{edge}{i}",end=" + " if i<NL-1 else ";\n")
+
+
+print("\n#pragma once")
+
+Nmax = 9
+prec = 17
+
+print("\ntemplate <class real, int ord> struct WenoLimiter;")
+
+for N in range(3,Nmax+1,2) :
+  NL = (N+1)//2
+  idl_L,TV,L,R,coeflist,TVgen = tr.gen_weno(N)
+  TVcode  = my_cxxcode(TV,result_name='    real TV',vector_name='v',real_type='real')
+  Lcode   = my_cxxcode(L ,result_name='    real L' ,vector_name='v',real_type='real')
+  Rcode   = my_cxxcode(R ,result_name='    real R' ,vector_name='v',real_type='real')
+  print(f"\n\ntemplate <class real> struct WenoLimiter<real,{N}> "+"{")
+  print(f"  static KOKKOS_INLINE_FUNCTION void value_based(SArray<real,{N}> const & v, real &L, real &R, bool immL, bool immR) "+"{")
+
+  emit_tv_setup(TVcode, N, NL)
+  emit_edge("L", Lcode, idl_L, NL)
+  emit_edge("R", Rcode, idl_L, NL, reverse=True, declare_weights=False)
+  print("  }")
+
+  print(f"  static KOKKOS_INLINE_FUNCTION void value_based_L(SArray<real,{N}> const & v, real &L, bool immL, bool immR) "+"{")
+  emit_tv_setup(TVcode, N, NL)
+  emit_edge("L", Lcode, idl_L, NL)
+  print("  }")
+
+  print(f"  static KOKKOS_INLINE_FUNCTION void value_based_R(SArray<real,{N}> const & v, real &R, bool immL, bool immR) "+"{")
+  emit_tv_setup(TVcode, N, NL)
+  emit_edge("R", Rcode, idl_L, NL, reverse=True)
   print("  }")
 
   print("};")
